@@ -1,0 +1,8 @@
+# Database schema (schema_version 1)
+
+`vitals.db` in the app data directory, WAL mode.
+
+- `schema_version(version INTEGER)`
+- `samples(ts_ms INTEGER PRIMARY KEY, payload TEXT)` — JSON-serialized `Sample`; one row per 30 s; rows older than 7 days are pruned at startup.
+
+JSON payloads keep the schema stable while metrics evolve; unreadable rows are skipped on load.

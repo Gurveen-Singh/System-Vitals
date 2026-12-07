@@ -1,0 +1,112 @@
+//! SQLite persistence. One row per persisted sample (JSON payload) keyed by timestamp;
+//! old rows are deleted by `prune`. Schema documented in docs/schema.md.
+use crate::model::Sample;
+use rusqlite::{Connection, params};
+use std::path::Path;
+
+pub struct Store {
+    conn: Connection,
+}
+
+impl Store {
+    pub fn open(path: &Path) -> rusqlite::Result<Self> {
+        let conn = Connection::open(path)?;
+        Self::init(conn)
+    }
+
+    pub fn in_memory() -> rusqlite::Result<Self> {
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn init(conn: Connection) -> rusqlite::Result<Self> {
+        conn.execute_batch(
+            "PRAGMA journal_mode=WAL;
+             PRAGMA synchronous=NORMAL;
+             CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS samples (
+               ts_ms INTEGER PRIMARY KEY,
+               payload TEXT NOT NULL
+             );",
+        )?;
+        let v: Option<i64> =
+            conn.query_row("SELECT MAX(version) FROM schema_version", [], |r| r.get(0))?;
+        if v.is_none() {
+            conn.execute("INSERT INTO schema_version (version) VALUES (1)", [])?;
+        }
+        Ok(Self { conn })
+    }
+
+    pub fn insert(&self, s: &Sample) -> rusqlite::Result<()> {
+        let json = serde_json::to_string(s)
+            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+        self.conn.execute(
+            "INSERT OR REPLACE INTO samples (ts_ms, payload) VALUES (?1, ?2)",
+            params![s.ts_ms, json],
+        )?;
+        Ok(())
+    }
+
+    /// Most recent `limit` samples, oldest first.
+    pub fn recent(&self, limit: usize) -> rusqlite::Result<Vec<Sample>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT payload FROM samples ORDER BY ts_ms DESC LIMIT ?1")?;
+        let mut v: Vec<Sample> = st
+            .query_map([limit as i64], |r| r.get::<_, String>(0))?
+            .filter_map(|p| p.ok().and_then(|j| serde_json::from_str(&j).ok()))
+            .collect();
+        v.reverse();
+        Ok(v)
+    }
+
+    /// Delete samples older than `cutoff_ms`; returns rows removed.
+    pub fn prune(&self, cutoff_ms: i64) -> rusqlite::Result<usize> {
+        self.conn
+            .execute("DELETE FROM samples WHERE ts_ms < ?1", [cutoff_ms])
+    }
+
+    pub fn count(&self) -> rusqlite::Result<i64> {
+        self.conn
+            .query_row("SELECT COUNT(*) FROM samples", [], |r| r.get(0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Reading;
+
+    fn s(ts: i64) -> Sample {
+        Sample {
+            ts_ms: ts,
+            cpu_percent: 1.0,
+            cpu_freq_percent: Reading::Unsupported,
+            cpu_temp_c: Reading::Unsupported,
+            mem_total_bytes: 1,
+            mem_available_bytes: 1,
+            commit_percent: Reading::Unavailable,
+            hard_faults_per_sec: Reading::Value(2.0),
+            disk_active_percent: Reading::Unavailable,
+            disk_latency_ms: Reading::Unavailable,
+            disk_queue_len: Reading::Unavailable,
+            system_free_percent: Reading::Unavailable,
+            top_procs: vec![],
+        }
+    }
+
+    #[test]
+    fn roundtrip_order_and_prune() {
+        let st = Store::in_memory().unwrap();
+        for i in 1..=5 {
+            st.insert(&s(i * 1000)).unwrap();
+        }
+        let r = st.recent(3).unwrap();
+        assert_eq!(
+            r.iter().map(|x| x.ts_ms).collect::<Vec<_>>(),
+            vec![3000, 4000, 5000]
+        );
+        assert_eq!(r[0], s(3000));
+        assert_eq!(st.prune(3000).unwrap(), 2);
+        assert_eq!(st.count().unwrap(), 3);
+    }
+}

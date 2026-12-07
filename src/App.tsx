@@ -1,0 +1,42 @@
+import { useUi, type Page } from "./store";
+import Dashboard from "./pages/Dashboard";
+import Diagnostics from "./pages/Diagnostics";
+import Processes from "./pages/Processes";
+
+const NAV: { id: Page; label: string }[] = [
+  { id: "dashboard", label: "Dashboard" },
+  { id: "diagnostics", label: "Diagnostic Center" },
+  { id: "processes", label: "Process Explorer" },
+];
+
+export default function App() {
+  const { page, setPage } = useUi();
+  return (
+    <div className="flex h-screen">
+      <nav aria-label="Primary" className="w-52 shrink-0 border-r border-slate-800 p-3">
+        <h1 className="mb-4 px-2 text-lg font-semibold">System Vitals</h1>
+        <p className="mb-3 px-2 text-xs text-slate-400">Mode: Analyze Only</p>
+        <ul className="space-y-1">
+          {NAV.map((n) => (
+            <li key={n.id}>
+              <button
+                onClick={() => setPage(n.id)}
+                aria-current={page === n.id ? "page" : undefined}
+                className={`w-full rounded px-2 py-1.5 text-left text-sm ${
+                  page === n.id ? "bg-slate-800 text-white" : "text-slate-400 hover:bg-slate-900"
+                }`}
+              >
+                {n.label}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </nav>
+      <main className="flex-1 overflow-auto p-6">
+        {page === "dashboard" && <Dashboard />}
+        {page === "diagnostics" && <Diagnostics />}
+        {page === "processes" && <Processes />}
+      </main>
+    </div>
+  );
+}
