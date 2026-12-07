@@ -1,6 +1,6 @@
 # Roadmap and progress log
 
-## Done (verified: 15 Rust tests, clippy -D warnings, tsc, vite build)
+## Done (verified: 18 Rust tests, opt-in live CPU load test, clippy -D warnings, tsc, vite build)
 - Phase 1: Tauri/React foundation, shared model, real collectors (sysinfo + PDH), dashboard.
 - Phase 2 (partial): 5 s sampler, ring buffer, SQLite persistence with retention, read-only process explorer.
 - Phase 3 (partial): rule engine (6 rule families), confidence, health score, diagnostics page.

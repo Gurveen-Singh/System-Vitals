@@ -16,9 +16,14 @@ const RETENTION_MS: i64 = 7 * 24 * 3600 * 1000;
 const TOP_N: usize = 8;
 /// Persist every Nth sample (30 s) to keep background disk writes minimal.
 const PERSIST_EVERY: u64 = 6;
+/// Apply retention every Nth sample (hourly), so long-running sessions also clean up.
+const PRUNE_EVERY: u64 = 720;
 
 struct AppState {
     collector: Mutex<Collector>,
+    /// Samples saved by earlier runs. Shown in history charts, never diagnosed.
+    earlier: Vec<Sample>,
+    /// Samples collected by this run; the only input to the diagnostic engine.
     ring: Mutex<VecDeque<Sample>>,
     store: Mutex<Option<store::Store>>,
 }
@@ -40,8 +45,13 @@ fn current_sample(state: tauri::State<'_, Shared>) -> Result<Sample, String> {
 fn history(state: tauri::State<'_, Shared>, limit: usize) -> Result<Vec<Sample>, String> {
     let limit = limit.clamp(1, RING_CAPACITY);
     let ring = state.ring.lock().map_err(|e| e.to_string())?;
-    let skip = ring.len().saturating_sub(limit);
-    Ok(ring.iter().skip(skip).cloned().collect())
+    Ok(last_n(&state.earlier, &ring, limit))
+}
+
+/// The newest `limit` samples of `earlier` followed by `live`.
+fn last_n(earlier: &[Sample], live: &VecDeque<Sample>, limit: usize) -> Vec<Sample> {
+    let skip = (earlier.len() + live.len()).saturating_sub(limit);
+    earlier.iter().chain(live).skip(skip).cloned().collect()
 }
 
 #[tauri::command]
@@ -73,15 +83,15 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             let store = store::Store::open(&dir.join("vitals.db")).ok();
-            let mut ring = VecDeque::new();
+            let mut earlier = Vec::new();
             if let Some(s) = &store {
-                let now = now_ms();
-                let _ = s.prune(now - RETENTION_MS);
-                ring.extend(s.recent(RING_CAPACITY).unwrap_or_default());
+                prune(s);
+                earlier = s.recent(RING_CAPACITY).unwrap_or_default();
             }
             let state: Shared = Arc::new(AppState {
                 collector: Mutex::new(Collector::new()),
-                ring: Mutex::new(ring),
+                earlier,
+                ring: Mutex::new(VecDeque::new()),
                 store: Mutex::new(store),
             });
             app.manage(state.clone());
@@ -107,6 +117,12 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+fn prune(store: &store::Store) {
+    if let Err(e) = store.prune(now_ms() - RETENTION_MS) {
+        log::warn!("retention cleanup failed: {e}");
+    }
+}
+
 fn sampler(state: Shared) {
     let mut n: u64 = 0;
     loop {
@@ -128,6 +144,51 @@ fn sampler(state: Shared) {
         {
             log::warn!("persist failed: {e}");
         }
+        if n.is_multiple_of(PRUNE_EVERY)
+            && let Ok(g) = state.store.lock()
+            && let Some(st) = g.as_ref()
+        {
+            prune(st);
+        }
         std::thread::sleep(SAMPLE_INTERVAL);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use model::Reading;
+
+    fn at(ts_ms: i64) -> Sample {
+        let u = Reading::Unavailable;
+        Sample {
+            ts_ms,
+            cpu_percent: 0.0,
+            cpu_freq_percent: u,
+            cpu_temp_c: u,
+            mem_total_bytes: 1,
+            mem_available_bytes: 1,
+            commit_percent: u,
+            hard_faults_per_sec: u,
+            disk_active_percent: u,
+            disk_latency_ms: u,
+            disk_queue_len: u,
+            system_free_percent: u,
+            top_procs: vec![],
+        }
+    }
+
+    #[test]
+    fn history_joins_saved_and_live_samples_in_order() {
+        let earlier = [at(1), at(2)];
+        let live = VecDeque::from([at(3), at(4)]);
+        let ts = |n| {
+            last_n(&earlier, &live, n)
+                .iter()
+                .map(|s| s.ts_ms)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ts(3), vec![2, 3, 4]);
+        assert_eq!(ts(10), vec![1, 2, 3, 4]);
     }
 }

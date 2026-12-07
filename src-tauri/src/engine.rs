@@ -143,7 +143,7 @@ pub fn run_rules(w: &[Sample], t: &Thresholds) -> Vec<Finding> {
         )];
         if let Some((pf, _)) = paging {
             evidence.push(format!(
-                "Hard faults/s above {:.0} in {:.0}% of samples",
+                "Pages read from disk/s above {:.0} in {:.0}% of samples",
                 t.hard_faults_high,
                 pf * 100.0
             ));
@@ -464,7 +464,21 @@ pub fn score(w: &[Sample], findings: Vec<Finding>, t: &Thresholds) -> HealthRepo
     }
 }
 
+/// A longer pause between samples (sleep, hibernate, stalled sampler, clock change)
+/// ends an observation session: "sustained" cannot be claimed across it.
+pub const MAX_SAMPLE_GAP_MS: i64 = 60_000;
+
+/// The trailing run of samples with no gap larger than `MAX_SAMPLE_GAP_MS`.
+pub fn latest_session(w: &[Sample]) -> &[Sample] {
+    let start = w
+        .windows(2)
+        .rposition(|p| !(0..=MAX_SAMPLE_GAP_MS).contains(&(p[1].ts_ms - p[0].ts_ms)))
+        .map_or(0, |i| i + 1);
+    &w[start..]
+}
+
 pub fn analyze(w: &[Sample], t: &Thresholds) -> HealthReport {
+    let w = latest_session(w);
     score(w, run_rules(w, t), t)
 }
 
@@ -500,6 +514,30 @@ mod tests {
     }
     fn ids(f: &[Finding]) -> Vec<String> {
         f.iter().map(|x| x.id.clone()).collect()
+    }
+
+    #[test]
+    fn samples_before_a_gap_are_not_analyzed() {
+        // 20 saturated samples, a one-day pause, then only 3 new ones.
+        let mut w = win(20, |s, _| s.cpu_percent = 100.0);
+        w.extend(win(3, |s, _| s.ts_ms += 86_400_000));
+        let r = analyze(&w, &Thresholds::default());
+        assert_eq!(r.samples_analyzed, 3);
+        assert!(r.findings.is_empty());
+        assert_eq!(r.overall, None);
+    }
+
+    #[test]
+    fn latest_session_boundaries() {
+        assert!(latest_session(&[]).is_empty());
+        assert_eq!(latest_session(&win(5, |_, _| {})).len(), 5);
+        // A backwards clock step also starts a new session.
+        let w = win(5, |s, i| {
+            if i >= 3 {
+                s.ts_ms -= 3_600_000
+            }
+        });
+        assert_eq!(latest_session(&w).len(), 2);
     }
 
     #[test]

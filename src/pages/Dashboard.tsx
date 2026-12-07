@@ -40,7 +40,7 @@ export default function Dashboard() {
         <Metric label="Memory in use" value={memUsedPct} note="Includes reclaimable cache" />
         <Metric label="Disk active" value={s ? readingValue(s.diskActivePercent) : null} />
         <Metric label="Disk latency" value={s ? readingValue(s.diskLatencyMs) : null} unit=" ms" />
-        <Metric label="Hard faults/s" value={s ? readingValue(s.hardFaultsPerSec) : null} unit="" />
+        <Metric label="Pages read/s" value={s ? readingValue(s.hardFaultsPerSec) : null} unit="" note="Paging and mapped-file reads" />
         <Metric label="CPU clock" value={s ? readingValue(s.cpuFreqPercent) : null} note="% of nominal" />
         <Metric label="CPU temp" value={s ? readingValue(s.cpuTempC) : null} unit=" °C" />
         <Metric label="System drive free" value={s ? readingValue(s.systemFreePercent) : null} />
