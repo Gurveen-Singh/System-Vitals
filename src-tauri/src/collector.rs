@@ -1,9 +1,14 @@
 //! System collectors. `sysinfo` provides CPU/memory/processes/disks; PDH provides paging,
 //! disk latency/queue and CPU clock. Anything a counter cannot supply is reported as
 //! `Unsupported`/`Unavailable`; values are never invented.
+use crate::classify::{ProcessClass, Subject, classify};
 use crate::model::{ProcSample, Reading, Sample};
+use crate::ownership;
+use crate::signature::{SignatureCache, SignatureInfo, SignatureStatus};
 use serde::Serialize;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use sysinfo::{
     CpuRefreshKind, Disks, MemoryRefreshKind, ProcessRefreshKind, ProcessesToUpdate, RefreshKind,
     System,
@@ -16,11 +21,17 @@ pub struct ProcessInfo {
     pub parent_pid: Option<u32>,
     pub name: String,
     pub exe_path: Option<String>,
+    /// The path was taken from service configuration, not read from the running process.
+    pub path_from_service: bool,
     pub cpu_percent: f64,
     pub mem_bytes: u64,
     pub disk_read_bps: u64,
     pub disk_write_bps: u64,
     pub uptime_secs: u64,
+    pub signature: SignatureInfo,
+    pub services: Vec<String>,
+    pub class: ProcessClass,
+    pub class_reasons: Vec<String>,
 }
 
 pub struct Collector {
@@ -131,38 +142,151 @@ impl Collector {
         }
         Reading::Unavailable
     }
-
-    pub fn processes(&mut self) -> Vec<ProcessInfo> {
-        self.refresh();
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        self.sys
-            .processes()
-            .values()
-            .map(|p| {
-                let io = p.disk_usage();
-                ProcessInfo {
-                    pid: p.pid().as_u32(),
-                    parent_pid: p.parent().map(|x| x.as_u32()),
-                    name: p.name().to_string_lossy().into_owned(),
-                    exe_path: p.exe().map(|x| x.to_string_lossy().into_owned()),
-                    cpu_percent: p.cpu_usage() as f64 / self.cores,
-                    mem_bytes: p.memory(),
-                    disk_read_bps: io.read_bytes,
-                    disk_write_bps: io.written_bytes,
-                    uptime_secs: now.saturating_sub(p.start_time()),
-                }
-            })
-            .collect()
-    }
 }
 
 impl Default for Collector {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Process listing for the explorer. Separate from `Collector` on purpose: CPU and I/O
+/// figures are deltas since the previous refresh, so sharing one `System` would let the UI
+/// shorten the sampler's measurement interval.
+pub struct ProcessMonitor {
+    sys: System,
+    cores: f64,
+    refreshed: Instant,
+    signatures: SignatureCache,
+    system_root: String,
+    /// Configured executable per service name; looked up once.
+    service_paths: HashMap<String, Option<String>>,
+}
+
+impl ProcessMonitor {
+    pub fn new() -> Self {
+        let mut sys = System::new_with_specifics(
+            RefreshKind::nothing().with_cpu(CpuRefreshKind::everything()),
+        );
+        sys.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            true,
+            ProcessRefreshKind::everything(),
+        );
+        let cores = sys.cpus().len().max(1) as f64;
+        Self {
+            sys,
+            cores,
+            refreshed: Instant::now(),
+            signatures: SignatureCache::new(),
+            service_paths: HashMap::new(),
+            system_root: std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()),
+        }
+    }
+
+    pub fn processes(&mut self) -> Vec<ProcessInfo> {
+        self.sys.refresh_cpu_usage();
+        self.sys.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            true,
+            ProcessRefreshKind::everything(),
+        );
+        let elapsed = self.refreshed.elapsed();
+        self.refreshed = Instant::now();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let services = ownership::services_by_pid();
+        let windowed = ownership::pids_with_windows();
+        // Multi-process apps show one window for many processes of the same file.
+        let windowed_programs: HashSet<&Path> = self
+            .sys
+            .processes()
+            .values()
+            .filter(|p| windowed.contains(&p.pid().as_u32()))
+            .filter_map(|p| p.exe())
+            .collect();
+        for name in services.values().flatten() {
+            if !self.service_paths.contains_key(name) {
+                let path = ownership::service_command_line(name)
+                    .and_then(|l| ownership::service_executable(&l, &self.system_root));
+                self.service_paths.insert(name.clone(), path);
+            }
+        }
+        self.sys
+            .processes()
+            .values()
+            .map(|p| {
+                let io = p.disk_usage();
+                let pid = p.pid().as_u32();
+                let name = p.name().to_string_lossy().into_owned();
+                let hosted = services.get(&pid).cloned().unwrap_or_default();
+                let read_path = p.exe().map(|x| x.to_string_lossy().into_owned());
+                // Accept a configured path only if its file name matches the process.
+                let service_path = if read_path.is_none() {
+                    hosted
+                        .iter()
+                        .filter_map(|s| self.service_paths.get(s)?.as_ref())
+                        .find(|path| {
+                            Path::new(path)
+                                .file_name()
+                                .is_some_and(|f| f.to_string_lossy().eq_ignore_ascii_case(&name))
+                        })
+                        .cloned()
+                } else {
+                    None
+                };
+                let path_from_service = service_path.is_some();
+                let exe_path = read_path.or(service_path);
+                let signature = exe_path.as_deref().map_or_else(
+                    || SignatureInfo::of(SignatureStatus::Unavailable),
+                    |x| self.signatures.get(Path::new(x)),
+                );
+                let (class, mut class_reasons) = classify(&Subject {
+                    pid,
+                    name: &name,
+                    exe_path: exe_path.as_deref(),
+                    signature: &signature,
+                    program_has_window: windowed.contains(&pid)
+                        || p.exe().is_some_and(|x| windowed_programs.contains(x)),
+                    hosts_services: !hosted.is_empty(),
+                    system_root: &self.system_root,
+                });
+                if path_from_service {
+                    class_reasons.push(
+                        "File path comes from the service configuration; the running process cannot be read without elevation.".into(),
+                    );
+                }
+                ProcessInfo {
+                    pid,
+                    parent_pid: p.parent().map(|x| x.as_u32()),
+                    name,
+                    exe_path,
+                    path_from_service,
+                    cpu_percent: p.cpu_usage() as f64 / self.cores,
+                    mem_bytes: p.memory(),
+                    disk_read_bps: per_second(io.read_bytes, elapsed),
+                    disk_write_bps: per_second(io.written_bytes, elapsed),
+                    uptime_secs: now.saturating_sub(p.start_time()),
+                    signature,
+                    services: hosted,
+                    class,
+                    class_reasons,
+                }
+            })
+            .collect()
+    }
+}
+
+impl Default for ProcessMonitor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn per_second(bytes: u64, elapsed: Duration) -> u64 {
+    (bytes as f64 / elapsed.as_secs_f64().max(0.001)) as u64
 }
 
 #[derive(Clone, Copy)]
@@ -205,10 +329,6 @@ mod pdh {
         latency: Option<PDH_HCOUNTER>,
         queue: Option<PDH_HCOUNTER>,
     }
-
-    // SAFETY: PDH query/counter handles are opaque and not thread-affine. `Counters` is only
-    // ever used behind a `Mutex` (see AppState), so access is serialized.
-    unsafe impl Send for Counters {}
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -300,6 +420,68 @@ mod tests {
         assert!(s.mem_available_bytes <= s.mem_total_bytes);
         assert!((0.0..=100.0).contains(&s.cpu_percent));
         assert!(!s.top_procs.is_empty());
-        assert!(!c.processes().is_empty());
+    }
+
+    #[test]
+    fn process_monitor_sees_this_process_using_cpu() {
+        let mut m = ProcessMonitor::new();
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(600) {
+            std::hint::spin_loop();
+        }
+        let me = std::process::id();
+        let p = m.processes().into_iter().find(|p| p.pid == me).unwrap();
+        assert!(p.cpu_percent > 0.0);
+    }
+
+    /// Prints a classification summary of the real machine.
+    #[test]
+    #[ignore = "diagnostic report"]
+    fn classification_report() {
+        let mut m = ProcessMonitor::new();
+        let start = Instant::now();
+        let mut list = m.processes();
+        while list
+            .iter()
+            .any(|p| p.signature.status == SignatureStatus::Pending)
+            && start.elapsed() < Duration::from_secs(120)
+        {
+            std::thread::sleep(Duration::from_millis(500));
+            list = m.processes();
+        }
+        println!(
+            "{} processes, signatures done in {:?}",
+            list.len(),
+            start.elapsed()
+        );
+        let t = Instant::now();
+        m.processes();
+        println!("one cached listing took {:?}", t.elapsed());
+        let mut counts = std::collections::BTreeMap::new();
+        for p in &list {
+            *counts
+                .entry(format!("{:?} / {:?}", p.class, p.signature.status))
+                .or_insert(0) += 1;
+        }
+        counts.iter().for_each(|(k, v)| println!("{v:4}  {k}"));
+        for p in list.iter().filter(|p| {
+            matches!(
+                p.class,
+                ProcessClass::Unknown
+                    | ProcessClass::PotentiallySuspicious
+                    | ProcessClass::ThirdPartyService
+            )
+        }) {
+            println!(
+                "{:?}: {} ({:?}) {:?}",
+                p.class, p.name, p.signature.publisher, p.class_reasons
+            );
+        }
+    }
+
+    #[test]
+    fn io_bytes_are_converted_to_a_rate() {
+        assert_eq!(per_second(3000, Duration::from_secs(3)), 1000);
+        assert_eq!(per_second(500, Duration::from_millis(250)), 2000);
     }
 }

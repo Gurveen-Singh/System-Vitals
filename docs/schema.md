@@ -3,7 +3,7 @@
 `vitals.db` in the app data directory, WAL mode.
 
 - `schema_version(version INTEGER)`
-- `samples(ts_ms INTEGER PRIMARY KEY, payload TEXT)` — JSON-serialized `Sample`; one row per 30 s; rows older than 7 days are pruned at startup and hourly.
+- `samples(ts_ms INTEGER PRIMARY KEY, payload TEXT)` — JSON-serialized `Sample`; one row per 30 s; rows older than the retention setting (default 7 days) are pruned at startup and hourly.
 
 Saved samples are used for history charts only; diagnostics read samples from the current run.
 

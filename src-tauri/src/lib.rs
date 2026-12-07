@@ -1,31 +1,56 @@
+pub mod classify;
 pub mod collector;
 pub mod engine;
 pub mod model;
+pub mod ownership;
+pub mod settings;
+pub mod signature;
 pub mod store;
 
-use collector::{Collector, ProcessInfo};
+use collector::{Collector, ProcessInfo, ProcessMonitor};
 use model::{HealthReport, Sample};
+use settings::{RING_CAPACITY, Settings};
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 use tauri::Manager;
 
-const SAMPLE_INTERVAL: Duration = Duration::from_secs(5);
-const RING_CAPACITY: usize = 720; // 1 hour at 5 s
-const RETENTION_MS: i64 = 7 * 24 * 3600 * 1000;
 const TOP_N: usize = 8;
-/// Persist every Nth sample (30 s) to keep background disk writes minimal.
-const PERSIST_EVERY: u64 = 6;
-/// Apply retention every Nth sample (hourly), so long-running sessions also clean up.
-const PRUNE_EVERY: u64 = 720;
+/// Samples are saved this often, whatever the sampling interval, to limit disk writes.
+const PERSIST_INTERVAL: Duration = Duration::from_secs(30);
+/// Retention is applied this often, so long-running sessions also clean up.
+const PRUNE_INTERVAL: Duration = Duration::from_secs(3600);
 
 struct AppState {
-    collector: Mutex<Collector>,
+    processes: Mutex<ProcessMonitor>,
     /// Samples saved by earlier runs. Shown in history charts, never diagnosed.
     earlier: Vec<Sample>,
     /// Samples collected by this run; the only input to the diagnostic engine.
     ring: Mutex<VecDeque<Sample>>,
     store: Mutex<Option<store::Store>>,
+    settings: RwLock<Settings>,
+    settings_path: PathBuf,
+    /// Set when a saved settings file could not be used.
+    settings_warning: Mutex<Option<String>>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SettingsView {
+    settings: Settings,
+    defaults: Settings,
+    warning: Option<String>,
+}
+
+impl AppState {
+    fn settings(&self) -> Settings {
+        // A poisoned lock still holds a validated value: writes only assign it whole.
+        self.settings
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
 }
 
 type Shared = Arc<AppState>;
@@ -63,13 +88,35 @@ fn analyze_now(state: tauri::State<'_, Shared>) -> Result<HealthReport, String> 
         .iter()
         .cloned()
         .collect();
-    Ok(engine::analyze(&window, &engine::Thresholds::default()))
+    Ok(engine::analyze(&window, &state.settings().thresholds))
 }
 
 #[tauri::command]
+fn get_settings(state: tauri::State<'_, Shared>) -> Result<SettingsView, String> {
+    Ok(SettingsView {
+        settings: state.settings(),
+        defaults: Settings::default(),
+        warning: state
+            .settings_warning
+            .lock()
+            .map_err(|e| e.to_string())?
+            .clone(),
+    })
+}
+
+#[tauri::command]
+fn save_settings(state: tauri::State<'_, Shared>, settings: Settings) -> Result<(), String> {
+    let mut current = state.settings.write().map_err(|e| e.to_string())?;
+    settings.save(&state.settings_path)?;
+    *current = settings;
+    *state.settings_warning.lock().map_err(|e| e.to_string())? = None;
+    Ok(())
+}
+
+#[tauri::command(async)]
 fn list_processes(state: tauri::State<'_, Shared>) -> Result<Vec<ProcessInfo>, String> {
     Ok(state
-        .collector
+        .processes
         .lock()
         .map_err(|e| e.to_string())?
         .processes())
@@ -83,16 +130,21 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             let store = store::Store::open(&dir.join("vitals.db")).ok();
+            let settings_path = dir.join("settings.json");
+            let (settings, warning) = Settings::load(&settings_path);
             let mut earlier = Vec::new();
             if let Some(s) = &store {
-                prune(s);
+                prune(s, settings.retention_days);
                 earlier = s.recent(RING_CAPACITY).unwrap_or_default();
             }
             let state: Shared = Arc::new(AppState {
-                collector: Mutex::new(Collector::new()),
+                processes: Mutex::new(ProcessMonitor::new()),
                 earlier,
                 ring: Mutex::new(VecDeque::new()),
                 store: Mutex::new(store),
+                settings: RwLock::new(settings),
+                settings_path,
+                settings_warning: Mutex::new(warning),
             });
             app.manage(state.clone());
             std::thread::Builder::new()
@@ -104,7 +156,9 @@ pub fn run() {
             current_sample,
             history,
             analyze_now,
-            list_processes
+            list_processes,
+            get_settings,
+            save_settings
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -117,40 +171,47 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-fn prune(store: &store::Store) {
-    if let Err(e) = store.prune(now_ms() - RETENTION_MS) {
+fn prune(store: &store::Store, retention_days: u32) {
+    let cutoff = now_ms() - i64::from(retention_days) * 24 * 3600 * 1000;
+    if let Err(e) = store.prune(cutoff) {
         log::warn!("retention cleanup failed: {e}");
     }
 }
 
 fn sampler(state: Shared) {
-    let mut n: u64 = 0;
+    // Owned by this thread alone: nothing else may refresh it between samples.
+    let mut collector = Collector::new();
+    // CPU usage is a delta, so the first reading needs a preceding interval.
+    std::thread::sleep(Duration::from_secs(1));
+    let mut persisted = Instant::now();
+    let mut pruned = Instant::now();
     loop {
-        let s = match state.collector.lock() {
-            Ok(mut c) => c.sample(TOP_N),
-            Err(_) => return,
-        };
+        let s = collector.sample(TOP_N);
         if let Ok(mut ring) = state.ring.lock() {
             if ring.len() == RING_CAPACITY {
                 ring.pop_front();
             }
             ring.push_back(s.clone());
         }
-        n += 1;
-        if n.is_multiple_of(PERSIST_EVERY)
-            && let Ok(g) = state.store.lock()
-            && let Some(st) = g.as_ref()
-            && let Err(e) = st.insert(&s)
-        {
-            log::warn!("persist failed: {e}");
-        }
-        if n.is_multiple_of(PRUNE_EVERY)
+        // Read each time so that changes apply without a restart.
+        let settings = state.settings();
+        if persisted.elapsed() >= PERSIST_INTERVAL
             && let Ok(g) = state.store.lock()
             && let Some(st) = g.as_ref()
         {
-            prune(st);
+            persisted = Instant::now();
+            if let Err(e) = st.insert(&s) {
+                log::warn!("persist failed: {e}");
+            }
         }
-        std::thread::sleep(SAMPLE_INTERVAL);
+        if pruned.elapsed() >= PRUNE_INTERVAL
+            && let Ok(g) = state.store.lock()
+            && let Some(st) = g.as_ref()
+        {
+            pruned = Instant::now();
+            prune(st, settings.retention_days);
+        }
+        std::thread::sleep(Duration::from_secs(settings.sample_interval_secs));
     }
 }
 

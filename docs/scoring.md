@@ -10,7 +10,8 @@ Per category: `score = max(0, 100 - sum(penalty(severity) * confidence))` over t
 | Low | 8 |
 | Informational | 0 |
 
-Overall = weighted mean of category scores **that have data**; weights renormalize over available categories.
+Overall = `(weighted_mean + worst_category) / 2`, using only categories **that have data**; weights renormalize
+over available categories. The worst-category term stops one troubled area being hidden by healthy ones.
 
 | Category | Weight |
 |---|---|
@@ -25,6 +26,12 @@ Overall = weighted mean of category scores **that have data**; weights renormali
 
 A category is `None` (excluded, not zero) when no sensor data exists or fewer than `min_samples` (12) samples were collected.
 Missing sensors therefore never reduce the score. Weights are initial engineering judgement, not empirically fitted.
+
+# Analysis window
+
+Saturation rules (CPU, memory pressure, disk) and the category scores use the last 5 minutes by default
+(configurable), within one gap-free session. The memory-growth rule uses the whole session, up to 720 samples.
+Thresholds are configurable in Settings; the severity penalties and weights are not.
 
 # Confidence
 

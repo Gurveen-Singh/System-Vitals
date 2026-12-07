@@ -4,9 +4,11 @@ use crate::model::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Thresholds {
+    /// How far back the "sustained" rules look.
+    pub window_secs: u64,
     pub min_samples: usize,
     /// Fraction of samples that must breach for a condition to count as sustained.
     pub sustained_fraction: f64,
@@ -14,7 +16,6 @@ pub struct Thresholds {
     pub cpu_throttle_freq_percent: f64,
     pub cpu_hot_c: f64,
     pub mem_low_available_percent: f64,
-    pub commit_high_percent: f64,
     pub hard_faults_high: f64,
     pub disk_busy_percent: f64,
     pub disk_latency_ms: f64,
@@ -26,13 +27,13 @@ pub struct Thresholds {
 impl Default for Thresholds {
     fn default() -> Self {
         Self {
+            window_secs: 300,
             min_samples: 12,
             sustained_fraction: 0.8,
             cpu_high_percent: 85.0,
             cpu_throttle_freq_percent: 70.0,
             cpu_hot_c: 90.0,
             mem_low_available_percent: 10.0,
-            commit_high_percent: 90.0,
             hard_faults_high: 200.0,
             disk_busy_percent: 90.0,
             disk_latency_ms: 50.0,
@@ -105,7 +106,32 @@ fn fix(
     }
 }
 
-pub fn run_rules(w: &[Sample], t: &Thresholds) -> Vec<Finding> {
+/// The samples within `window_secs` of the newest one.
+pub fn recent<'a>(w: &'a [Sample], t: &Thresholds) -> &'a [Sample] {
+    let Some(last) = w.last() else { return w };
+    let cutoff = last.ts_ms - t.window_secs as i64 * 1000;
+    let start = w
+        .iter()
+        .rposition(|s| s.ts_ms < cutoff)
+        .map_or(0, |i| i + 1);
+    &w[start..]
+}
+
+/// `session` is one gap-free run of samples. Saturation rules judge only its recent window,
+/// so a new problem is not diluted by an hour of earlier calm. Memory growth is a trend and
+/// uses the whole session.
+pub fn run_rules(session: &[Sample], t: &Thresholds) -> Vec<Finding> {
+    let mut out = sustained_rules(recent(session, t), t);
+    out.extend(memory_growth(session, t));
+    out.sort_by(|a, b| {
+        b.severity
+            .cmp(&a.severity)
+            .then(b.confidence.total_cmp(&a.confidence))
+    });
+    out
+}
+
+fn sustained_rules(w: &[Sample], t: &Thresholds) -> Vec<Finding> {
     let mut out = Vec::new();
     if w.len() < t.min_samples {
         return out;
@@ -313,7 +339,15 @@ pub fn run_rules(w: &[Sample], t: &Thresholds) -> Vec<Finding> {
         });
     }
 
-    // --- Memory growth (leak heuristic): least-squares slope of per-process memory ---
+    out
+}
+
+/// Memory growth (leak heuristic): least-squares slope of each program's memory.
+fn memory_growth(w: &[Sample], t: &Thresholds) -> Vec<Finding> {
+    let mut out = Vec::new();
+    if w.len() < t.min_samples {
+        return out;
+    }
     let mut series: HashMap<&str, Vec<(f64, f64)>> = HashMap::new();
     let t0 = w[0].ts_ms;
     for s in w {
@@ -357,11 +391,6 @@ pub fn run_rules(w: &[Sample], t: &Thresholds) -> Vec<Finding> {
         }
     }
 
-    out.sort_by(|a, b| {
-        b.severity
-            .cmp(&a.severity)
-            .then(b.confidence.total_cmp(&a.confidence))
-    });
     out
 }
 
@@ -408,6 +437,8 @@ const SCORED: [Category; 9] = [
 
 /// Score = 100 minus severity penalty x confidence per finding (floor 0).
 /// Categories without collected data are `None` and excluded; weights renormalize.
+/// Overall = average of the weighted mean and the worst category, so that one troubled
+/// area is not hidden by several healthy ones.
 pub fn score(w: &[Sample], findings: Vec<Finding>, t: &Thresholds) -> HealthReport {
     let has_data = |c: Category| -> bool {
         match c {
@@ -447,16 +478,19 @@ pub fn score(w: &[Sample], findings: Vec<Finding>, t: &Thresholds) -> HealthRepo
             }
         })
         .collect();
-    let (num, den) = categories
+    let (num, den, worst) = categories
         .iter()
-        .filter_map(|c| c.score.map(|s| (s * c.weight, c.weight)))
-        .fold((0.0, 0.0), |a, b| (a.0 + b.0, a.1 + b.1));
+        .filter(|c| c.weight > 0.0)
+        .filter_map(|c| c.score.map(|s| (s, c.weight)))
+        .fold((0.0, 0.0, 100.0_f64), |(num, den, worst), (s, w)| {
+            (num + s * w, den + w, worst.min(s))
+        });
     let window_secs = match (w.first(), w.last()) {
         (Some(a), Some(b)) => (b.ts_ms - a.ts_ms) / 1000,
         _ => 0,
     };
     HealthReport {
-        overall: (den > 0.0).then(|| num / den),
+        overall: (den > 0.0).then(|| (num / den + worst) / 2.0),
         categories,
         findings,
         samples_analyzed: w.len(),
@@ -478,8 +512,8 @@ pub fn latest_session(w: &[Sample]) -> &[Sample] {
 }
 
 pub fn analyze(w: &[Sample], t: &Thresholds) -> HealthReport {
-    let w = latest_session(w);
-    score(w, run_rules(w, t), t)
+    let session = latest_session(w);
+    score(recent(session, t), run_rules(session, t), t)
 }
 
 #[cfg(test)]
@@ -538,6 +572,29 @@ mod tests {
             }
         });
         assert_eq!(latest_session(&w).len(), 2);
+    }
+
+    #[test]
+    fn new_load_after_a_long_calm_period_is_detected() {
+        // 55 minutes idle, then the last 5 minutes saturated (5 s samples).
+        let w = win(720, |s, i| {
+            if i >= 660 {
+                s.cpu_percent = 100.0
+            }
+        });
+        let r = analyze(&w, &Thresholds::default());
+        assert_eq!(ids(&r.findings), vec!["CPU-SUSTAINED-001"]);
+        assert_eq!(r.window_secs, 300);
+    }
+
+    #[test]
+    fn load_that_ended_before_the_window_is_not_reported() {
+        let w = win(720, |s, i| {
+            if i < 600 {
+                s.cpu_percent = 100.0
+            }
+        });
+        assert!(analyze(&w, &Thresholds::default()).findings.is_empty());
     }
 
     #[test]
@@ -690,6 +747,23 @@ mod tests {
             ];
         });
         assert!(run_rules(&w, &Thresholds::default()).is_empty());
+    }
+
+    #[test]
+    fn overall_score_is_pulled_down_by_the_worst_category() {
+        let w = win(30, |s, _| s.cpu_percent = 100.0);
+        let r = analyze(&w, &Thresholds::default());
+        let scored: Vec<(f64, f64)> = r
+            .categories
+            .iter()
+            .filter_map(|c| c.score.map(|s| (s, c.weight)))
+            .collect();
+        let mean = scored.iter().map(|(s, w)| s * w).sum::<f64>()
+            / scored.iter().map(|(_, w)| w).sum::<f64>();
+        let worst = scored.iter().map(|(s, _)| *s).fold(100.0, f64::min);
+        let overall = r.overall.unwrap();
+        assert!(worst < mean);
+        assert!((overall - (mean + worst) / 2.0).abs() < 1e-9);
     }
 
     #[test]

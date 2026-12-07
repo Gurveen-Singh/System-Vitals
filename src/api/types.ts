@@ -73,11 +73,23 @@ export interface HealthReport {
   windowSecs: number;
 }
 
+export type SignatureStatus =
+  | "trusted" | "untrusted" | "invalid" | "unsigned" | "pending" | "unavailable";
+
+export type ProcessClass =
+  | "essentialWindows" | "userApplication" | "backgroundApplication" | "thirdPartyService"
+  | "developmentTool" | "unknown" | "potentiallySuspicious";
+
 export interface ProcessInfo {
   pid: number;
   parentPid: number | null;
   name: string;
   exePath: string | null;
+  pathFromService: boolean;
+  signature: { status: SignatureStatus; publisher: string | null };
+  services: string[];
+  class: ProcessClass;
+  classReasons: string[];
   cpuPercent: number;
   memBytes: number;
   diskReadBps: number;
@@ -87,3 +99,31 @@ export interface ProcessInfo {
 
 export const readingValue = (r: Reading): number | null =>
   r.state === "value" ? r.value : null;
+
+export interface Thresholds {
+  windowSecs: number;
+  minSamples: number;
+  sustainedFraction: number;
+  cpuHighPercent: number;
+  cpuThrottleFreqPercent: number;
+  cpuHotC: number;
+  memLowAvailablePercent: number;
+  hardFaultsHigh: number;
+  diskBusyPercent: number;
+  diskLatencyMs: number;
+  diskQueue: number;
+  freeSpaceLowPercent: number;
+  leakGrowthBytesPerMin: number;
+}
+
+export interface Settings {
+  sampleIntervalSecs: number;
+  retentionDays: number;
+  thresholds: Thresholds;
+}
+
+export interface SettingsView {
+  settings: Settings;
+  defaults: Settings;
+  warning: string | null;
+}
