@@ -1,6 +1,8 @@
 //! Deterministic diagnostic engine: rules over a window of samples, then scoring.
 //! Rules never act on a single snapshot: each requires a sustained fraction of the window.
+use crate::baseline::Baseline;
 use crate::model::*;
+use crate::process_rules;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -22,6 +24,10 @@ pub struct Thresholds {
     pub disk_queue: f64,
     pub free_space_low_percent: f64,
     pub leak_growth_bytes_per_min: f64,
+    /// Share of physical memory held by WSL or another virtual machine.
+    pub vm_memory_percent: f64,
+    /// Share of total CPU used by a single program.
+    pub program_cpu_percent: f64,
 }
 
 impl Default for Thresholds {
@@ -40,11 +46,13 @@ impl Default for Thresholds {
             disk_queue: 4.0,
             free_space_low_percent: 10.0,
             leak_growth_bytes_per_min: 50.0 * 1024.0 * 1024.0,
+            vm_memory_percent: 25.0,
+            program_cpu_percent: 25.0,
         }
     }
 }
 
-fn frac<F: Fn(&Sample) -> Option<bool>>(w: &[Sample], f: F) -> Option<(f64, usize)> {
+pub(crate) fn frac<F: Fn(&Sample) -> Option<bool>>(w: &[Sample], f: F) -> Option<(f64, usize)> {
     let vals: Vec<bool> = w.iter().filter_map(&f).collect();
     if vals.is_empty() {
         return None;
@@ -81,13 +89,13 @@ fn top_by_cpu(w: &[Sample], n: usize) -> Vec<(String, f64)> {
     v
 }
 
-fn confidence(fraction: f64, n: usize, min: usize) -> f64 {
+pub(crate) fn confidence(fraction: f64, n: usize, min: usize) -> f64 {
     // Rises with breach fraction and with sample count beyond the minimum; capped at 0.95.
     let coverage = (n as f64 / (min as f64 * 2.0)).min(1.0);
     (0.4 + 0.4 * fraction + 0.15 * coverage).min(0.95)
 }
 
-fn fix(
+pub(crate) fn fix(
     class: FixClass,
     summary: &str,
     risk: &str,
@@ -121,8 +129,27 @@ pub fn recent<'a>(w: &'a [Sample], t: &Thresholds) -> &'a [Sample] {
 /// so a new problem is not diluted by an hour of earlier calm. Memory growth is a trend and
 /// uses the whole session.
 pub fn run_rules(session: &[Sample], t: &Thresholds) -> Vec<Finding> {
-    let mut out = sustained_rules(recent(session, t), t);
+    run_rules_with(session, t, None)
+}
+
+fn run_rules_with(session: &[Sample], t: &Thresholds, baseline: Option<&Baseline>) -> Vec<Finding> {
+    let window = recent(session, t);
+    let mut out = sustained_rules(window, t);
     out.extend(memory_growth(session, t));
+    if window.len() >= t.min_samples {
+        out.extend(process_rules::virtual_machine_memory(window, t));
+        // A saturated processor already names its top consumers.
+        let saturated = out
+            .iter()
+            .any(|f| f.id.starts_with("CPU-SUSTAINED") || f.id.starts_with("CPU-THERMAL"));
+        if !saturated {
+            out.extend(process_rules::busy_programs(window, t, baseline));
+        }
+        if let Some(b) = baseline {
+            // Last, so that anything already explained is not repeated.
+            out.extend(process_rules::unusual_for_this_machine(window, t, b, &out));
+        }
+    }
     out.sort_by(|a, b| {
         b.severity
             .cmp(&a.severity)
@@ -491,6 +518,7 @@ pub fn score(w: &[Sample], findings: Vec<Finding>, t: &Thresholds) -> HealthRepo
     };
     HealthReport {
         overall: (den > 0.0).then(|| (num / den + worst) / 2.0),
+        baseline_samples: 0,
         categories,
         findings,
         samples_analyzed: w.len(),
@@ -512,12 +540,22 @@ pub fn latest_session(w: &[Sample]) -> &[Sample] {
 }
 
 pub fn analyze(w: &[Sample], t: &Thresholds) -> HealthReport {
+    analyze_with(w, t, None)
+}
+
+/// Like `analyze`, additionally comparing against this machine's saved history.
+pub fn analyze_with(w: &[Sample], t: &Thresholds, baseline: Option<&Baseline>) -> HealthReport {
     let session = latest_session(w);
-    score(recent(session, t), run_rules(session, t), t)
+    let mut report = score(recent(session, t), run_rules_with(session, t, baseline), t);
+    // Zero until there is enough history to compare with.
+    report.baseline_samples = baseline
+        .filter(|b| b.cpu.is_some())
+        .map_or(0, |b| b.samples);
+    report
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn base(i: i64) -> Sample {
@@ -537,7 +575,7 @@ mod tests {
             top_procs: vec![],
         }
     }
-    fn win(n: i64, f: impl Fn(&mut Sample, i64)) -> Vec<Sample> {
+    pub(crate) fn win(n: i64, f: impl Fn(&mut Sample, i64)) -> Vec<Sample> {
         (0..n)
             .map(|i| {
                 let mut s = base(i);
@@ -546,7 +584,7 @@ mod tests {
             })
             .collect()
     }
-    fn ids(f: &[Finding]) -> Vec<String> {
+    pub(crate) fn ids(f: &[Finding]) -> Vec<String> {
         f.iter().map(|x| x.id.clone()).collect()
     }
 

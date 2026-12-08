@@ -26,6 +26,11 @@ export default function Diagnostics() {
 
       {r && (
         <>
+          <p className="text-xs text-slate-500">
+            {r.baselineSamples > 0
+              ? `Also compared with ${r.baselineSamples} saved samples of this computer's usual behaviour.`
+              : "No usual-behaviour comparison yet: it needs about two hours of saved history older than the last hour."}
+          </p>
           <section aria-label="Category scores" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             {r.categories.filter((c) => c.weight > 0).map((c) => (
               <div key={c.category} className="rounded border border-slate-800 bg-slate-900 p-3">

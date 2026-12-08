@@ -13,7 +13,7 @@ const fixture: SettingsData = {
     windowSecs: 300, minSamples: 12, sustainedFraction: 0.8, cpuHighPercent: 85,
     cpuThrottleFreqPercent: 70, cpuHotC: 90, memLowAvailablePercent: 10, hardFaultsHigh: 200,
     diskBusyPercent: 90, diskLatencyMs: 50, diskQueue: 4, freeSpaceLowPercent: 10,
-    leakGrowthBytesPerMin: 50 * 1048576,
+    leakGrowthBytesPerMin: 50 * 1048576, vmMemoryPercent: 25, programCpuPercent: 25,
   },
 };
 

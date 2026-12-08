@@ -159,4 +159,6 @@ pub struct HealthReport {
     pub findings: Vec<Finding>,
     pub samples_analyzed: usize,
     pub window_secs: i64,
+    /// Saved samples behind the baseline comparison; 0 when there is none yet.
+    pub baseline_samples: usize,
 }

@@ -32,6 +32,8 @@ export const SECTIONS: { title: string; fields: Field[] }[] = [
     fields: [
       { key: "cpuHighPercent", label: "High CPU (%)", help: "50–100." },
       { key: "cpuThrottleFreqPercent", label: "Reduced clock (% of nominal)", help: "20–100." },
+      { key: "programCpuPercent", label: "Single program CPU (%)", help: "5–90. Share of the whole processor." },
+      { key: "vmMemoryPercent", label: "WSL / virtual machine memory (%)", help: "5–90. Share of physical memory." },
       { key: "memLowAvailablePercent", label: "Low available memory (%)", help: "1–50." },
       { key: "hardFaultsHigh", label: "Heavy paging (pages read per second)", help: "10–100000." },
       { key: "leakGrowthBytesPerMin", label: "Memory growth (MB per minute)", help: "1–2048. Used by the leak rule.", scale: 1 / 1048576 },

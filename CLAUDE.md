@@ -17,6 +17,7 @@ Default mode is **Analyze Only**: this codebase currently contains no code that 
 - `src-tauri/src/model.rs` — shared contracts. **`src/api/types.ts` mirrors it by hand; change both together.**
 - `collector.rs` — sysinfo + PDH counters. Unavailable data is `Reading::Unsupported/Unavailable`, never invented.
 - `engine.rs` — deterministic rules, thresholds, health score. Pure functions over `&[Sample]`; test with synthetic windows.
+- `process_rules.rs` (WSL, busy program, baseline deviation), `baseline.rs` (median/MAD of saved history). Rule list: docs/rules.md; keep it current.
 - `signature.rs` (Authenticode + catalog, offline, cached), `ownership.rs` (services, windows), `classify.rs` (see docs/process-classification.md).
 - `src/processTree.ts` — parent/child tree; guards against reused parent PIDs.
 - `settings.rs` — validated JSON settings (`settings.json` in app data); an invalid file is never overwritten silently.

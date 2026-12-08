@@ -59,6 +59,24 @@ impl Store {
         Ok(v)
     }
 
+    /// Visits samples older than `cutoff_ms` one at a time, oldest first.
+    pub fn for_each_before(
+        &self,
+        cutoff_ms: i64,
+        mut visit: impl FnMut(&Sample),
+    ) -> rusqlite::Result<()> {
+        let mut st = self
+            .conn
+            .prepare("SELECT payload FROM samples WHERE ts_ms < ?1 ORDER BY ts_ms")?;
+        let mut rows = st.query([cutoff_ms])?;
+        while let Some(row) = rows.next()? {
+            if let Ok(s) = serde_json::from_str::<Sample>(&row.get::<_, String>(0)?) {
+                visit(&s);
+            }
+        }
+        Ok(())
+    }
+
     /// Delete samples older than `cutoff_ms`; returns rows removed.
     pub fn prune(&self, cutoff_ms: i64) -> rusqlite::Result<usize> {
         self.conn
@@ -106,6 +124,9 @@ mod tests {
             vec![3000, 4000, 5000]
         );
         assert_eq!(r[0], s(3000));
+        let mut seen = Vec::new();
+        st.for_each_before(3000, |x| seen.push(x.ts_ms)).unwrap();
+        assert_eq!(seen, vec![1000, 2000]);
         assert_eq!(st.prune(3000).unwrap(), 2);
         assert_eq!(st.count().unwrap(), 3);
     }

@@ -20,7 +20,8 @@ Checks: `cargo test --lib`, `cargo clippy --all-targets -- -D warnings` (in `src
 - Live CPU, memory, disk activity/latency, paging, clock speed and free space (PDH counters + sysinfo).
 - Process explorer (read-only): parent/child tree, publisher and signature, hosted services, and
   [classification with reasons](docs/process-classification.md).
-- Rule engine: sustained CPU, thermal throttling, memory pressure / insufficient RAM, disk latency, low disk space, memory growth.
+- Rule engine: sustained CPU, thermal throttling, memory pressure / insufficient RAM, disk latency, low disk space, memory growth,
+  WSL/VM memory, a single busy program, and departures from this machine's own history ([docs/rules.md](docs/rules.md)).
 - Transparent health score ([docs/scoring.md](docs/scoring.md)); sensors that are unavailable are shown as N/A and never lower the score.
 - Settings: sampling interval, retention and diagnostic thresholds, validated and applied without a restart.
 - Local history (7 days by default) in SQLite ([docs/schema.md](docs/schema.md)). No network access, no telemetry.

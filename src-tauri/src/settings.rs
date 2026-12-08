@@ -28,7 +28,7 @@ impl Settings {
     /// All problems at once, so the user can fix them in one pass.
     pub fn validate(&self) -> Result<(), String> {
         let t = &self.thresholds;
-        let ranges: [(&str, f64, f64, f64); 15] = [
+        let ranges: [(&str, f64, f64, f64); 17] = [
             (
                 "Sampling interval (s)",
                 self.sample_interval_secs as f64,
@@ -67,6 +67,8 @@ impl Settings {
             ("Busy disk (%)", t.disk_busy_percent, 50.0, 100.0),
             ("Slow disk latency (ms)", t.disk_latency_ms, 5.0, 2000.0),
             ("Long disk queue", t.disk_queue, 1.0, 100.0),
+            ("Virtual machine memory (%)", t.vm_memory_percent, 5.0, 90.0),
+            ("Single program CPU (%)", t.program_cpu_percent, 5.0, 90.0),
             ("Low free space (%)", t.free_space_low_percent, 1.0, 50.0),
             (
                 "Memory growth (MB/min)",

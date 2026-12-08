@@ -77,6 +77,7 @@ export interface HealthReport {
   findings: Finding[];
   samplesAnalyzed: number;
   windowSecs: number;
+  baselineSamples: number;
 }
 
 export type SignatureStatus =
@@ -120,6 +121,8 @@ export interface Thresholds {
   diskQueue: number;
   freeSpaceLowPercent: number;
   leakGrowthBytesPerMin: number;
+  vmMemoryPercent: number;
+  programCpuPercent: number;
 }
 
 export interface Settings {

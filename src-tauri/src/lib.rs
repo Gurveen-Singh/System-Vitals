@@ -1,12 +1,15 @@
+pub mod baseline;
 pub mod classify;
 pub mod collector;
 pub mod engine;
 pub mod model;
 pub mod ownership;
+pub mod process_rules;
 pub mod settings;
 pub mod signature;
 pub mod store;
 
+use baseline::Baseline;
 use collector::{Collector, ProcessInfo, ProcessMonitor};
 use model::{HealthReport, HistoryPoint, Sample};
 use settings::{RING_CAPACITY, Settings};
@@ -19,8 +22,10 @@ use tauri::{Emitter, Manager};
 const TOP_N: usize = 8;
 /// Samples are saved this often, whatever the sampling interval, to limit disk writes.
 const PERSIST_INTERVAL: Duration = Duration::from_secs(30);
-/// Retention is applied this often, so long-running sessions also clean up.
-const PRUNE_INTERVAL: Duration = Duration::from_secs(3600);
+/// Retention is applied and the baseline rebuilt this often.
+const MAINTENANCE_INTERVAL: Duration = Duration::from_secs(3600);
+/// Newer history is left out of the baseline, so a current problem is not "normal".
+const BASELINE_EXCLUDE_MS: i64 = 3600 * 1000;
 
 struct AppState {
     processes: Mutex<ProcessMonitor>,
@@ -29,6 +34,7 @@ struct AppState {
     /// Samples collected by this run; the only input to the diagnostic engine.
     ring: Mutex<VecDeque<Sample>>,
     store: Mutex<Option<store::Store>>,
+    baseline: RwLock<Arc<Baseline>>,
     settings: RwLock<Settings>,
     settings_path: PathBuf,
     /// Set when a saved settings file could not be used.
@@ -93,7 +99,12 @@ fn analyze_now(state: tauri::State<'_, Shared>) -> Result<HealthReport, String> 
         .iter()
         .cloned()
         .collect();
-    Ok(engine::analyze(&window, &state.settings().thresholds))
+    let baseline = state.baseline.read().map_err(|e| e.to_string())?.clone();
+    Ok(engine::analyze_with(
+        &window,
+        &state.settings().thresholds,
+        Some(&baseline),
+    ))
 }
 
 #[tauri::command]
@@ -157,6 +168,7 @@ pub fn run() {
                 earlier,
                 ring: Mutex::new(VecDeque::new()),
                 store: Mutex::new(store),
+                baseline: RwLock::default(),
                 settings: RwLock::new(settings),
                 settings_path,
                 settings_warning: Mutex::new(warning),
@@ -193,13 +205,33 @@ fn prune(store: &store::Store, retention_days: u32) {
     }
 }
 
+/// Reads saved history on the sampler thread; the window never waits for it.
+fn rebuild_baseline(state: &AppState) {
+    let mut builder = baseline::Builder::default();
+    {
+        let Ok(guard) = state.store.lock() else {
+            return;
+        };
+        let Some(store) = guard.as_ref() else { return };
+        if let Err(e) = store.for_each_before(now_ms() - BASELINE_EXCLUDE_MS, |s| builder.add(s)) {
+            log::warn!("baseline not rebuilt: {e}");
+            return;
+        }
+    }
+    let built = Arc::new(builder.finish());
+    if let Ok(mut current) = state.baseline.write() {
+        *current = built;
+    }
+}
+
 fn sampler(state: Shared) {
+    rebuild_baseline(&state);
     // Owned by this thread alone: nothing else may refresh it between samples.
     let mut collector = Collector::new();
     // CPU usage is a delta, so the first reading needs a preceding interval.
     std::thread::sleep(Duration::from_secs(1));
     let mut persisted = Instant::now();
-    let mut pruned = Instant::now();
+    let mut maintained = Instant::now();
     loop {
         let s = collector.sample(TOP_N);
         if let Ok(mut ring) = state.ring.lock() {
@@ -219,12 +251,14 @@ fn sampler(state: Shared) {
                 log::warn!("persist failed: {e}");
             }
         }
-        if pruned.elapsed() >= PRUNE_INTERVAL
-            && let Ok(g) = state.store.lock()
-            && let Some(st) = g.as_ref()
-        {
-            pruned = Instant::now();
-            prune(st, settings.retention_days);
+        if maintained.elapsed() >= MAINTENANCE_INTERVAL {
+            maintained = Instant::now();
+            if let Ok(g) = state.store.lock()
+                && let Some(st) = g.as_ref()
+            {
+                prune(st, settings.retention_days);
+            }
+            rebuild_baseline(&state);
         }
         std::thread::sleep(Duration::from_secs(settings.sample_interval_secs));
     }
