@@ -49,6 +49,25 @@ pub struct ProcSample {
     pub mem_bytes: u64,
 }
 
+/// The few values the history chart draws; full samples are far larger.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryPoint {
+    pub ts_ms: i64,
+    pub cpu_percent: f64,
+    pub mem_used_percent: f64,
+}
+
+impl From<&Sample> for HistoryPoint {
+    fn from(s: &Sample) -> Self {
+        Self {
+            ts_ms: s.ts_ms,
+            cpu_percent: s.cpu_percent,
+            mem_used_percent: 100.0 - s.mem_available_percent(),
+        }
+    }
+}
+
 impl Sample {
     pub fn mem_available_percent(&self) -> f64 {
         if self.mem_total_bytes == 0 {

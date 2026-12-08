@@ -1,23 +1,25 @@
+import { lazy, Suspense } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api } from "../api/client";
 import { readingValue } from "../api/types";
 import { Metric, SeverityBadge } from "../components/Bits";
 import { useUi } from "../store";
 
+// The charting library is large; load it only once there is something to draw.
+const HistoryChart = lazy(() => import("../components/HistoryChart"));
+
 export default function Dashboard() {
   const setPage = useUi((s) => s.setPage);
-  const live = useQuery({ queryKey: ["sample"], queryFn: api.currentSample, refetchInterval: 2000 });
-  const hist = useQuery({ queryKey: ["history"], queryFn: () => api.history(180), refetchInterval: 10000 });
+  // Asking more often than the sampler produces data only repeats the same answer.
+  const settings = useQuery({ queryKey: ["settings"], queryFn: api.settings });
+  const interval = (settings.data?.settings.sampleIntervalSecs ?? 5) * 1000;
+  const live = useQuery({ queryKey: ["sample"], queryFn: api.currentSample, refetchInterval: interval });
+  const hist = useQuery({ queryKey: ["history"], queryFn: () => api.history(180), refetchInterval: Math.max(interval, 10000) });
   const report = useQuery({ queryKey: ["report"], queryFn: api.report, refetchInterval: 15000 });
 
   const s = live.data;
   const memUsedPct = s && s.memTotalBytes ? 100 - (s.memAvailableBytes * 100) / s.memTotalBytes : null;
-  const chart = (hist.data ?? []).map((x) => ({
-    t: new Date(x.tsMs).toLocaleTimeString(),
-    cpu: x.cpuPercent,
-    mem: x.memTotalBytes ? 100 - (x.memAvailableBytes * 100) / x.memTotalBytes : 0,
-  }));
+  const points = hist.data ?? [];
   const r = report.data;
 
   return (
@@ -48,22 +50,13 @@ export default function Dashboard() {
 
       <section className="rounded-lg border border-slate-800 bg-slate-900 p-4">
         <h3 className="mb-2 text-sm font-medium">CPU and memory (recent history)</h3>
-        <div className="h-56">
-          {chart.length < 2 ? (
-            <p className="text-sm text-slate-500">History is still being collected.</p>
-          ) : (
-            <ResponsiveContainer>
-              <LineChart data={chart}>
-                <CartesianGrid stroke="#1e293b" />
-                <XAxis dataKey="t" tick={{ fill: "#94a3b8", fontSize: 11 }} minTickGap={40} />
-                <YAxis domain={[0, 100]} tick={{ fill: "#94a3b8", fontSize: 11 }} />
-                <Tooltip contentStyle={{ background: "#0f172a", border: "1px solid #334155" }} />
-                <Line type="monotone" dataKey="cpu" name="CPU %" stroke="#38bdf8" dot={false} isAnimationActive={false} />
-                <Line type="monotone" dataKey="mem" name="Memory %" stroke="#a78bfa" dot={false} isAnimationActive={false} />
-              </LineChart>
-            </ResponsiveContainer>
-          )}
-        </div>
+        {points.length < 2 ? (
+          <p className="h-56 text-sm text-slate-500">History is still being collected.</p>
+        ) : (
+          <Suspense fallback={<p className="h-56 text-sm text-slate-500">Loading chart…</p>}>
+            <HistoryChart points={points} />
+          </Suspense>
+        )}
       </section>
 
       <section>

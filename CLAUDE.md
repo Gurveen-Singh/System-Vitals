@@ -27,6 +27,8 @@ Default mode is **Analyze Only**: this codebase currently contains no code that 
 - Diagnose only the current run's latest gap-free session (`engine::latest_session`); saved samples are for charts.
 - Saturation rules judge only `engine::recent` (the analysis window); only memory growth uses the whole session.
 - Offer a setting only if some rule actually reads it.
+- UI polling must go through React Query `refetchInterval`, which `src/visibility.ts` pauses while minimized; plain timers would keep running.
+- After changing UI data flow or sampling, rerun `scripts/benchmark.ps1 -Maximize` and update docs/benchmarks.md.
 - Missing sensors must not lower the score (category score `None`, weights renormalize).
 - Memory pressure uses available memory + paging, not "used %" (cache is reclaimable).
 - Same-named processes are aggregated before per-app analysis (Chrome, Code).

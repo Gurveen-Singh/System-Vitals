@@ -4,6 +4,12 @@ export type Reading =
   | { state: "unsupported" }
   | { state: "unavailable" };
 
+export interface HistoryPoint {
+  tsMs: number;
+  cpuPercent: number;
+  memUsedPercent: number;
+}
+
 export interface ProcSample {
   pid: number;
   name: string;

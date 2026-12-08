@@ -8,13 +8,13 @@ pub mod signature;
 pub mod store;
 
 use collector::{Collector, ProcessInfo, ProcessMonitor};
-use model::{HealthReport, Sample};
+use model::{HealthReport, HistoryPoint, Sample};
 use settings::{RING_CAPACITY, Settings};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 const TOP_N: usize = 8;
 /// Samples are saved this often, whatever the sampling interval, to limit disk writes.
@@ -67,16 +67,21 @@ fn current_sample(state: tauri::State<'_, Shared>) -> Result<Sample, String> {
 }
 
 #[tauri::command]
-fn history(state: tauri::State<'_, Shared>, limit: usize) -> Result<Vec<Sample>, String> {
+fn history(state: tauri::State<'_, Shared>, limit: usize) -> Result<Vec<HistoryPoint>, String> {
     let limit = limit.clamp(1, RING_CAPACITY);
     let ring = state.ring.lock().map_err(|e| e.to_string())?;
     Ok(last_n(&state.earlier, &ring, limit))
 }
 
 /// The newest `limit` samples of `earlier` followed by `live`.
-fn last_n(earlier: &[Sample], live: &VecDeque<Sample>, limit: usize) -> Vec<Sample> {
+fn last_n(earlier: &[Sample], live: &VecDeque<Sample>, limit: usize) -> Vec<HistoryPoint> {
     let skip = (earlier.len() + live.len()).saturating_sub(limit);
-    earlier.iter().chain(live).skip(skip).cloned().collect()
+    earlier
+        .iter()
+        .chain(live)
+        .skip(skip)
+        .map(HistoryPoint::from)
+        .collect()
 }
 
 #[tauri::command]
@@ -126,6 +131,16 @@ fn list_processes(state: tauri::State<'_, Shared>) -> Result<Vec<ProcessInfo>, S
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        // WebView2 keeps reporting the page as visible while the window is minimized, so
+        // the frontend is told explicitly and can stop polling.
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Resized(_) = event
+                && let Ok(minimized) = window.is_minimized()
+                && let Err(e) = window.emit("window-shown", !minimized)
+            {
+                log::warn!("could not report window state: {e}");
+            }
+        })
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
