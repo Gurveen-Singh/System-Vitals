@@ -25,6 +25,8 @@ Checks: `cargo test --lib`, `cargo clippy --all-targets -- -D warnings` (in `src
 - Transparent health score ([docs/scoring.md](docs/scoring.md)); sensors that are unavailable are shown as N/A and never lower the score.
 - Startup page: programs, scheduled tasks and services that start automatically, with publisher, on/off state
   and current memory; sign-in timing and unexpected shutdowns.
+- Windows health from the event logs: program crashes, blue screens, service and driver failures, disk and
+  hardware errors, failed updates and pending restarts.
 - Settings: sampling interval, retention and diagnostic thresholds, validated and applied without a restart.
 - Local history (7 days by default) in SQLite ([docs/schema.md](docs/schema.md)). No network access, no telemetry.
 

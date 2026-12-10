@@ -28,7 +28,7 @@ impl Settings {
     /// All problems at once, so the user can fix them in one pass.
     pub fn validate(&self) -> Result<(), String> {
         let t = &self.thresholds;
-        let ranges: [(&str, f64, f64, f64); 19] = [
+        let ranges: [(&str, f64, f64, f64); 20] = [
             (
                 "Sampling interval (s)",
                 self.sample_interval_secs as f64,
@@ -73,6 +73,12 @@ impl Settings {
             (
                 "Many startup programs",
                 t.startup_items_many as f64,
+                1.0,
+                100.0,
+            ),
+            (
+                "Repeated program crashes",
+                t.app_crashes_many as f64,
                 1.0,
                 100.0,
             ),

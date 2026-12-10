@@ -1,10 +1,83 @@
-//! Reads Windows event log entries (ID and time only), newest first.
+//! Reads Windows event log entries: ID, time and event data fields, newest first.
+//! Field values come from other programs and are untrusted text: display them, never act on them.
 use std::fmt;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Event {
     pub id: u32,
     pub time_ms: i64,
+    /// `<Data>` fields in order as (name, value); the name is empty for unnamed fields.
+    pub data: Vec<(String, String)>,
+}
+
+impl Event {
+    /// The named field, or else the unnamed field at `index`.
+    pub fn field(&self, name: &str, index: usize) -> Option<&str> {
+        self.data
+            .iter()
+            .find(|(n, _)| n == name)
+            .or_else(|| self.data.get(index).filter(|(n, _)| n.is_empty()))
+            .map(|(_, v)| v.as_str())
+            .filter(|v| !v.is_empty())
+    }
+}
+
+const MAX_FIELDS: usize = 32;
+const MAX_VALUE_CHARS: usize = 300;
+
+fn unescape(s: &str) -> String {
+    s.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+}
+
+fn attribute(tag: &str, name: &str) -> String {
+    for quote in ['\'', '"'] {
+        let key = format!("{name}={quote}");
+        if let Some(i) = tag.find(&key) {
+            let rest = &tag[i + key.len()..];
+            if let Some(end) = rest.find(quote) {
+                return unescape(&rest[..end]);
+            }
+        }
+    }
+    String::new()
+}
+
+fn data_fields(xml: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut rest = xml;
+    while out.len() < MAX_FIELDS
+        && let Some(i) = rest.find("<Data")
+    {
+        let after = &rest[i + 5..];
+        let Some(close) = after.find('>') else { break };
+        let tag = &after[..close];
+        // Skip other elements that start with "Data", such as <DataItem>.
+        if !(tag.is_empty() || tag.starts_with(' ') || tag.starts_with('/')) {
+            rest = &after[close + 1..];
+            continue;
+        }
+        let name = attribute(tag, "Name");
+        if tag.ends_with('/') {
+            out.push((name, String::new()));
+            rest = &after[close + 1..];
+            continue;
+        }
+        let body = &after[close + 1..];
+        let Some(end) = body.find("</Data>") else {
+            break;
+        };
+        let value: String = unescape(body[..end].trim())
+            .chars()
+            .take(MAX_VALUE_CHARS)
+            .collect();
+        out.push((name, value));
+        rest = &body[end + 7..];
+    }
+    out
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,7 +138,11 @@ pub fn parse_event(xml: &str) -> Option<Event> {
     let quote = t.chars().next()?;
     let t = &t[1..];
     let time_ms = parse_utc_ms(&t[..t.find(quote)?])?;
-    Some(Event { id, time_ms })
+    Some(Event {
+        id,
+        time_ms,
+        data: data_fields(xml),
+    })
 }
 
 #[cfg(not(windows))]
@@ -178,14 +255,27 @@ mod tests {
     fn parses_event_xml() {
         let xml = "<Event><System><Provider Name='EventLog'/><EventID Qualifiers='32768'>6008</EventID>\
                    <TimeCreated SystemTime='2026-12-07T16:24:59.0000000Z'/></System></Event>";
-        assert_eq!(
-            parse_event(xml),
-            Some(Event {
-                id: 6008,
-                time_ms: 1_796_660_699_000
-            })
-        );
+        let e = parse_event(xml).unwrap();
+        assert_eq!((e.id, e.time_ms), (6008, 1_796_660_699_000));
+        assert!(e.data.is_empty());
         assert_eq!(parse_event("<Event/>"), None);
+    }
+
+    #[test]
+    fn reads_named_unnamed_and_escaped_fields() {
+        let xml = "<Event><System><EventID>1000</EventID><TimeCreated SystemTime='2026-12-07T16:24:59Z'/></System>\
+                   <EventData><Data Name='AppName'>a&amp;b.exe</Data><Data Name='Empty'/><Data>x</Data>\
+                   <DataItem>skip</DataItem></EventData></Event>";
+        let e = parse_event(xml).unwrap();
+        assert_eq!(e.field("AppName", 9), Some("a&b.exe"));
+        assert_eq!(e.field("Empty", 9), None);
+        assert_eq!(e.field("missing", 2), Some("x"));
+        assert_eq!(e.data.len(), 3);
+        let long = format!(
+            "<Event><EventID>1</EventID><TimeCreated SystemTime='2026-12-07T16:24:59Z'/><Data>{}</Data></Event>",
+            "y".repeat(1000)
+        );
+        assert_eq!(parse_event(&long).unwrap().data[0].1.len(), MAX_VALUE_CHARS);
     }
 
     #[cfg(windows)]

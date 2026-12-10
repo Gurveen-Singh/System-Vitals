@@ -44,6 +44,7 @@ export const SECTIONS: { title: string; fields: Field[] }[] = [
     fields: [
       { key: "signinSlowSecs", label: "Slow sign-in (seconds)", help: "5–300. Median of recent sign-ins." },
       { key: "startupItemsMany", label: "Many startup programs", help: "1–100. Enabled non-Microsoft programs." },
+      { key: "appCrashesMany", label: "Repeated program crashes (30 days)", help: "1–100. Crashes or freezes of one program." },
     ],
   },
   {
@@ -58,7 +59,7 @@ export const SECTIONS: { title: string; fields: Field[] }[] = [
 ];
 
 const FIELDS = SECTIONS.flatMap((s) => s.fields);
-const INTEGERS: ReadonlySet<Key> = new Set(["sampleIntervalSecs", "retentionDays", "windowSecs", "minSamples", "startupItemsMany"]);
+const INTEGERS: ReadonlySet<Key> = new Set(["sampleIntervalSecs", "retentionDays", "windowSecs", "minSamples", "startupItemsMany", "appCrashesMany"]);
 
 export type Draft = Partial<Record<Key, string>>;
 

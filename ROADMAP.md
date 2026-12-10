@@ -1,11 +1,13 @@
 # Roadmap and progress log
 
-## Done (verified: 63 Rust tests, 18 frontend tests, opt-in live CPU load test, clippy -D warnings, tsc, vite build)
+## Done (verified: 73 Rust tests, 20 frontend tests, opt-in live CPU load test, clippy -D warnings, tsc, vite build)
 - Phase 1: Tauri/React foundation, shared model, real collectors (sysinfo + PDH), dashboard.
 - Phase 2 (partial): 5 s sampler, ring buffer, SQLite persistence with retention, read-only process explorer.
 - Process explorer: parent/child tree, signatures, service mapping, classification with reasons.
 - Phase 4 (partial): Startup page: startup programs, tasks and services with publisher and state;
   sign-in timing; unexpected shutdowns; three startup and stability rules.
+- Phase 4 (partial): Windows health from event logs: crashes, freezes, blue screens, service and driver
+  failures, disk and hardware errors, failed updates, pending restart (Diagnostic Center).
 - Idle targets met in docs/benchmarks.md (0.22% CPU, 122 MB private with Dashboard maximized).
 - Phase 3 (partial): rule engine including WSL memory, single-program CPU and
   historical baselines (docs/rules.md), confidence, health score, diagnostics page.
@@ -19,12 +21,14 @@
 - Performance history page.
 - Settings still lacking: scan frequency, privacy controls (clear history), AI options, app resource limits.
 - Adaptive sampling (slower when the window is hidden).
-- Phase 4: Windows event log analysis (crashes, driver and update failures), storage analyzer, drivers,
-  Docker/WSL/dev environment. Boot duration needs administrator rights.
+- Phase 4: storage analyzer, Docker/WSL/dev environment, driver inventory and versions, SFC/DISM health.
+  Boot duration needs administrator rights.
+- Verify the blue screen, service, driver, disk and hardware event paths on a machine that has such events.
 - Startup impact per program (only current memory is shown).
 - Phase 5: remediation framework (typed handlers, dry-run, elevation, rollback, before/after verification).
 - Phase 6: optional AI assistant. Phase 7: installer, updater, security review.
 - More component tests, end-to-end tests.
+- Investigate rising WebView2 CPU with the window shown (0.22 % to 0.51 % over four runs) and peak memory near 150 MB.
 - Benchmarks still missing: Process Explorer open, battery, startup time, multi-hour runs.
 
 ## Known limitations

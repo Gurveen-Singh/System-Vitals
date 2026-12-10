@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { SeverityBadge } from "../components/Bits";
+import EventHistory from "../components/EventHistory";
 
 export default function Diagnostics() {
   const { data: r, isLoading, isError, error, refetch, isFetching } = useQuery({
@@ -93,6 +94,7 @@ export default function Diagnostics() {
           </ul>
         </>
       )}
+      <EventHistory />
     </div>
   );
 }

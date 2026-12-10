@@ -38,6 +38,23 @@ Release build of `a79d508` plus the Startup page; the Diagnostic Center now also
 Shown-window CPU and memory are higher than in the previous run (0.22 %, 122 MB). With one run each on a machine in
 use, it is not known how much of that is the change and how much is variation.
 
+## After adding event-log analysis, window maximized (2026-12-10)
+
+Two consecutive runs of the same release build (`466563d` plus event-log analysis).
+
+| Metric | Run A shown | Run B shown | Run A minimized | Run B minimized | Target |
+|---|---|---|---|---|---|
+| CPU, share of whole machine | 0.37 % | 0.51 % | 0.41 % | 0.06 % | < 1 % |
+| Private memory, median / max | 137 / 140 MB | 129 / 142 MB | 82 / 111 MB | 80 / 86 MB | < 150 MB |
+| CPU, Rust process only | 0.08 % | 0.08 % | 0.07 % | 0.06 % | |
+| Process I/O writes | 6.9 KB/s | 14.3 KB/s | 13.8 KB/s | 0.5 KB/s | minimal |
+
+- The higher minimized CPU in run A did not repeat in run B. The extra was in WebView2 processes, not the Rust
+  process; the cause is unknown.
+- Shown-window CPU has risen over the last runs (0.22, 0.35, 0.37, 0.51 %) while the Rust process stayed at
+  0.04-0.09 %. The rise is in WebView2 drawing and has not been explained; the target is still met, with less margin.
+- Peak private memory with the window shown (142 MB) is close to the 150 MB target.
+
 ## What changed between the runs
 - Polling stops while minimized. WebView2 kept `document.visibilityState` at "visible", so the backend now reports
   minimize and restore. Probe: 25 calls in 32 s before, none after.

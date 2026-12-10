@@ -14,7 +14,7 @@ const fixture: SettingsData = {
     cpuThrottleFreqPercent: 70, cpuHotC: 90, memLowAvailablePercent: 10, hardFaultsHigh: 200,
     diskBusyPercent: 90, diskLatencyMs: 50, diskQueue: 4, freeSpaceLowPercent: 10,
     leakGrowthBytesPerMin: 50 * 1048576, vmMemoryPercent: 25, programCpuPercent: 25,
-    signinSlowSecs: 30, startupItemsMany: 8,
+    signinSlowSecs: 30, startupItemsMany: 8, appCrashesMany: 3,
   },
 };
 

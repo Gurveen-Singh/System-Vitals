@@ -1,6 +1,7 @@
 //! Deterministic diagnostic engine: rules over a window of samples, then scoring.
 //! Rules never act on a single snapshot: each requires a sustained fraction of the window.
 use crate::baseline::Baseline;
+use crate::health::{self, WindowsHealth};
 use crate::model::*;
 use crate::process_rules;
 use crate::startup::{self, StartupReport};
@@ -33,6 +34,8 @@ pub struct Thresholds {
     pub signin_slow_secs: f64,
     /// Enabled non-Microsoft programs started automatically.
     pub startup_items_many: usize,
+    /// Crashes or freezes of one program in 30 days.
+    pub app_crashes_many: usize,
 }
 
 impl Default for Thresholds {
@@ -55,6 +58,7 @@ impl Default for Thresholds {
             program_cpu_percent: 25.0,
             signin_slow_secs: 30.0,
             startup_items_many: 8,
+            app_crashes_many: 3,
         }
     }
 }
@@ -452,7 +456,7 @@ fn weight(c: Category) -> f64 {
         Category::Startup => 0.08,
         Category::Background => 0.08,
         Category::Stability => 0.10,
-        Category::Drivers => 0.0,
+        Category::Drivers => 0.05,
         Category::Power => 0.0,
     }
 }
@@ -563,7 +567,7 @@ pub fn analyze(w: &[Sample], t: &Thresholds) -> HealthReport {
 
 /// Like `analyze`, additionally comparing against this machine's saved history.
 pub fn analyze_with(w: &[Sample], t: &Thresholds, baseline: Option<&Baseline>) -> HealthReport {
-    analyze_all(w, t, baseline, None)
+    analyze_all(w, t, baseline, None, None)
 }
 
 /// Everything: sample rules, baseline comparison, and startup and stability findings.
@@ -572,19 +576,24 @@ pub fn analyze_all(
     t: &Thresholds,
     baseline: Option<&Baseline>,
     startup: Option<&StartupReport>,
+    windows_health: Option<&WindowsHealth>,
 ) -> HealthReport {
     let session = latest_session(w);
     let mut findings = run_rules_with(session, t, baseline);
     let mut extra = Vec::new();
     if let Some(s) = startup {
         findings.extend(startup::findings(s, t));
-        findings.sort_by(|a, b| {
-            b.severity
-                .cmp(&a.severity)
-                .then(b.confidence.total_cmp(&a.confidence))
-        });
-        extra = vec![Category::Startup, Category::Stability];
+        extra.extend([Category::Startup, Category::Stability]);
     }
+    if let Some(h) = windows_health {
+        findings.extend(health::findings(h, t));
+        extra.extend([Category::Stability, Category::Drivers]);
+    }
+    findings.sort_by(|a, b| {
+        b.severity
+            .cmp(&a.severity)
+            .then(b.confidence.total_cmp(&a.confidence))
+    });
     let mut report = score(recent(session, t), findings, t, &extra);
     // Zero until there is enough history to compare with.
     report.baseline_samples = baseline
@@ -854,7 +863,7 @@ pub(crate) mod tests {
             unexpected_shutdowns: vec![1],
             ..Default::default()
         };
-        let r = analyze_all(&w, &Thresholds::default(), None, Some(&report));
+        let r = analyze_all(&w, &Thresholds::default(), None, Some(&report), None);
         assert_eq!(cat(&r, Category::Startup), Some(100.0));
         assert!(cat(&r, Category::Stability).unwrap() < 100.0);
         assert_eq!(r.findings[0].id, "STAB-SHUTDOWN-001");
@@ -867,7 +876,7 @@ pub(crate) mod tests {
             unexpected_shutdowns: vec![1],
             ..Default::default()
         };
-        let r = analyze_all(&w, &Thresholds::default(), None, Some(&report));
+        let r = analyze_all(&w, &Thresholds::default(), None, Some(&report), None);
         let cat = |c| r.categories.iter().find(|x| x.category == c).unwrap().score;
         assert!(cat(Category::Stability).is_some());
         assert_eq!(cat(Category::Cpu), None);

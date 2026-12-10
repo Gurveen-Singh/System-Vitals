@@ -3,6 +3,8 @@ pub mod classify;
 pub mod collector;
 pub mod engine;
 pub mod eventlog;
+pub mod health;
+pub mod health_collect;
 pub mod model;
 pub mod ownership;
 pub mod process_rules;
@@ -14,6 +16,7 @@ pub mod store;
 
 use baseline::Baseline;
 use collector::{Collector, ProcessInfo, ProcessMonitor};
+use health::WindowsHealth;
 use model::{HealthReport, HistoryPoint, Sample};
 use settings::{RING_CAPACITY, Settings};
 use signature::SignatureCache;
@@ -31,7 +34,7 @@ const PERSIST_INTERVAL: Duration = Duration::from_secs(30);
 const MAINTENANCE_INTERVAL: Duration = Duration::from_secs(3600);
 /// Newer history is left out of the baseline, so a current problem is not "normal".
 const BASELINE_EXCLUDE_MS: i64 = 3600 * 1000;
-/// Startup items and sign-in history change rarely; reuse a report this long.
+/// Startup items, sign-in history and event logs change rarely; reuse reports this long.
 const STARTUP_MAX_AGE: Duration = Duration::from_secs(600);
 
 struct AppState {
@@ -40,6 +43,7 @@ struct AppState {
     /// Latest startup report and when it was collected. Held while collecting, so
     /// concurrent requests wait for one collection instead of starting another.
     startup: Mutex<Option<(Instant, StartupReport)>>,
+    windows_health: Mutex<Option<(Instant, WindowsHealth)>>,
     /// Samples saved by earlier runs. Shown in history charts, never diagnosed.
     earlier: Vec<Sample>,
     /// Samples collected by this run; the only input to the diagnostic engine.
@@ -62,15 +66,13 @@ struct SettingsView {
 
 impl AppState {
     fn startup_report(&self, max_age: Duration) -> StartupReport {
-        let mut cached = self.startup.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((at, report)) = cached.as_ref()
-            && at.elapsed() < max_age
-        {
-            return report.clone();
-        }
-        let report = startup_collect::collect(&self.signatures);
-        *cached = Some((Instant::now(), report.clone()));
-        report
+        cached(&self.startup, max_age, || {
+            startup_collect::collect(&self.signatures)
+        })
+    }
+
+    fn windows_health(&self, max_age: Duration) -> WindowsHealth {
+        cached(&self.windows_health, max_age, health_collect::collect)
     }
 
     fn settings(&self) -> Settings {
@@ -83,6 +85,24 @@ impl AppState {
 }
 
 type Shared = Arc<AppState>;
+
+/// Returns the stored value if younger than `max_age`, otherwise makes a new one. The lock
+/// is held while making it, so concurrent requests share one collection.
+fn cached<T: Clone>(
+    slot: &Mutex<Option<(Instant, T)>>,
+    max_age: Duration,
+    make: impl FnOnce() -> T,
+) -> T {
+    let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, value)) = slot.as_ref()
+        && at.elapsed() < max_age
+    {
+        return value.clone();
+    }
+    let value = make();
+    *slot = Some((Instant::now(), value.clone()));
+    value
+}
 
 #[tauri::command]
 fn current_sample(state: tauri::State<'_, Shared>) -> Result<Sample, String> {
@@ -123,6 +143,15 @@ fn startup_report(state: tauri::State<'_, Shared>, refresh: bool) -> StartupRepo
 }
 
 #[tauri::command(async)]
+fn windows_health(state: tauri::State<'_, Shared>, refresh: bool) -> WindowsHealth {
+    state.windows_health(if refresh {
+        Duration::ZERO
+    } else {
+        STARTUP_MAX_AGE
+    })
+}
+
+#[tauri::command(async)]
 fn analyze_now(state: tauri::State<'_, Shared>) -> Result<HealthReport, String> {
     let window: Vec<Sample> = state
         .ring
@@ -138,6 +167,7 @@ fn analyze_now(state: tauri::State<'_, Shared>) -> Result<HealthReport, String> 
         &state.settings().thresholds,
         Some(&baseline),
         Some(&startup),
+        Some(&state.windows_health(STARTUP_MAX_AGE)),
     ))
 }
 
@@ -202,6 +232,7 @@ pub fn run() {
                 processes: Mutex::new(ProcessMonitor::with_signatures(signatures.clone())),
                 signatures,
                 startup: Mutex::default(),
+                windows_health: Mutex::default(),
                 earlier,
                 ring: Mutex::new(VecDeque::new()),
                 store: Mutex::new(store),
@@ -221,6 +252,7 @@ pub fn run() {
             history,
             analyze_now,
             startup_report,
+            windows_health,
             list_processes,
             get_settings,
             save_settings

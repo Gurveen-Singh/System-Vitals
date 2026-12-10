@@ -125,6 +125,7 @@ export interface Thresholds {
   programCpuPercent: number;
   signinSlowSecs: number;
   startupItemsMany: number;
+  appCrashesMany: number;
 }
 
 export interface Settings {
@@ -161,5 +162,24 @@ export interface StartupReport {
   signIns: { atMs: number; startupAfterMs: number | null }[];
   boots: number[];
   unexpectedShutdowns: number[];
+  problems: string[];
+}
+
+export type HealthKind =
+  | "appCrash" | "appHang" | "blueScreen" | "serviceFailedToStart" | "serviceCrashed" | "driverFailed"
+  | "hardwareError" | "diskError" | "fileSystemError" | "updateFailed" | "storeAppUpdateFailed";
+
+export interface HealthEvent {
+  kind: HealthKind;
+  timeMs: number;
+  subject: string;
+  detail: string;
+  resolved: boolean;
+}
+
+export interface WindowsHealth {
+  collectedMs: number;
+  events: HealthEvent[];
+  restartPending: boolean | null;
   problems: string[];
 }

@@ -17,9 +17,17 @@ All thresholds named below are configurable in Settings. "Sustained" means breac
 | `STARTUP-SIGNIN-001` | Median of the last 5 measured sign-ins (at least 3) above the limit (default 30 s) | Moderate |
 | `STARTUP-MANY-001` | Enabled non-Microsoft programs started at sign-in or start-up (services excluded) reach the limit (default 8) | Low; Moderate at twice the limit |
 | `STAB-SHUTDOWN-001` | Any unexpected shutdown (Kernel-Power 41) in the last 30 days | Low; Moderate from 3 |
+| `HEALTH-CRASH-*` | One program crashed or froze at least 3 times in 30 days (configurable) | Moderate; High at 3 times the limit |
+| `HEALTH-BSOD-001` | Any blue screen (WER-SystemErrorReporting 1001) | High |
+| `HEALTH-SERVICE-001` | A service failed to start or stopped unexpectedly at least twice | Low; Moderate from 10 events |
+| `HEALTH-DRIVER-001` | A driver failed to load (Kernel-PnP 219) | Low |
+| `HEALTH-DISK-001` | Disk errors (disk 7, 51, 153) or file system damage (Ntfs 55, warning or worse) | High for bad blocks or damage, else Moderate |
+| `HEALTH-HARDWARE-001` | WHEA hardware error reports (warning or worse) | Moderate |
+| `HEALTH-UPDATE-001` | A Windows update failed and has not installed since (same title) | Moderate |
+| `HEALTH-RESTART-001` | Windows Update or component servicing reports a pending restart | Low |
 
-The startup and stability rules use a report collected at most 10 minutes earlier (`startup_collect.rs`), not the
-sample window.
+The startup, stability and event-log rules use reports collected at most 10 minutes earlier (`startup_collect.rs`,
+`health_collect.rs`), not the sample window.
 
 ## Startup data (`startup_collect.rs`)
 - Sources: Run keys (user, machine, 32-bit machine), Startup folders (user, all users), scheduled tasks with a
@@ -33,6 +41,20 @@ sample window.
   rights.
 - "Microsoft" means a trusted signature whose publisher starts with "Microsoft", or, for a task without a readable
   file, a task stored in the `\Microsoft\` folder.
+
+## Event logs (`health_collect.rs`)
+- Application and System logs, last 30 days, at most 500 events per source. All were readable without
+  administrator rights on the development machine.
+- Microsoft Store app updates (titled with a 12-character product ID starting with 9) are shown but never counted:
+  the Store retries them, and on the development machine all five failures were "app was open" (0x80073d02).
+- A failed update counts as resolved if an update with exactly the same title later installed.
+- Pending restart uses only the Windows Update `RebootRequired` and servicing `RebootPending` keys.
+  `PendingFileRenameOperations` is ignored: installers often leave it set (it was set on the development machine
+  with nothing pending).
+- Event text is written by other programs. It is displayed as text and never interpreted.
+- Only the crash and Store-update paths have been seen on a real machine. Blue screen, service, driver, disk,
+  hardware and Windows update failure handling is tested with synthetic events; field positions follow the event
+  definitions but have not been observed here.
 
 ## Baseline (`baseline.rs`)
 - Built from saved samples older than one hour, at startup and hourly. Needs 240 samples (about 2 hours of use);

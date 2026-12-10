@@ -10,6 +10,7 @@ Default mode is **Analyze Only**: this codebase currently contains no code that 
 - `cd src-tauri && cargo test --test live_cpu_load -- --ignored --nocapture` — real CPU load test (saturates all cores ~20-35 s).
 - `npm test` — frontend tests (Vitest).
 - `cd src-tauri && cargo test --release --lib startup_report -- --ignored --nocapture` — what this machine starts automatically.
+- `cd src-tauri && cargo test --lib health_report -- --ignored --nocapture` — this machine's Windows health events.
 - `cd src-tauri && cargo test --lib classification_report -- --ignored --nocapture` — classify this machine's processes.
 - `npx tsc --noEmit` and `npm run build` — frontend checks.
 - On this machine `cargo` is at `%USERPROFILE%\.cargo\bin`; add it to PATH in PowerShell (Git Bash does not pick it up).
@@ -19,7 +20,8 @@ Default mode is **Analyze Only**: this codebase currently contains no code that 
 - `collector.rs` — sysinfo + PDH counters. Unavailable data is `Reading::Unsupported/Unavailable`, never invented.
 - `engine.rs` — deterministic rules, thresholds, health score. Pure functions over `&[Sample]`; test with synthetic windows.
 - `process_rules.rs` (WSL, busy program, baseline deviation), `baseline.rs` (median/MAD of saved history). Rule list: docs/rules.md; keep it current.
-- `startup.rs` (startup data and rules, pure) and `startup_collect.rs` (registry, Startup folders, Task Scheduler COM, services, event logs). `eventlog.rs` reads event IDs and times only.
+- `startup.rs` (startup data and rules, pure) and `startup_collect.rs` (registry, Startup folders, Task Scheduler COM, services, event logs). `eventlog.rs` reads event IDs, times and data fields (untrusted text: display only).
+- `health.rs` (event-log rules, pure) and `health_collect.rs` (queries, field mapping, pending restart).
 - `signature.rs` (Authenticode + catalog, offline, cached), `ownership.rs` (services, windows), `classify.rs` (see docs/process-classification.md).
 - `src/processTree.ts` — parent/child tree; guards against reused parent PIDs.
 - `settings.rs` — validated JSON settings (`settings.json` in app data); an invalid file is never overwritten silently.
@@ -42,4 +44,4 @@ Default mode is **Analyze Only**: this codebase currently contains no code that 
 - CPU temperature is always `Unsupported` (no reliable unprivileged source yet).
 - "Pages Input/sec" is used as the hard-fault proxy; it also counts file-backed reads, so it can overstate paging.
 - Boot duration is not available without administrator rights; sign-in time is measured instead.
-- Event log analysis (crashes, drivers), storage analyzer, Docker/WSL, remediation, AI assistant are not implemented yet.
+- Storage analyzer, Docker/WSL, remediation, AI assistant are not implemented yet.
