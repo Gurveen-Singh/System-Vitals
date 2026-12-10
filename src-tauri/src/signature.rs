@@ -70,6 +70,26 @@ impl SignatureCache {
         Self { entries, queue }
     }
 
+    /// Like `get`, but verifies on the calling thread instead of answering `Pending`.
+    pub fn get_now(&self, path: &Path) -> SignatureInfo {
+        let Ok(meta) = std::fs::metadata(path) else {
+            return SignatureInfo::of(SignatureStatus::Unavailable);
+        };
+        let stamp = (meta.len(), meta.modified().ok());
+        if let Ok(m) = self.entries.lock()
+            && let Some((cached, info)) = m.get(path)
+            && *cached == stamp
+            && info.status != SignatureStatus::Pending
+        {
+            return info.clone();
+        }
+        let info = verify(path);
+        if let Ok(mut m) = self.entries.lock() {
+            m.insert(path.to_path_buf(), (stamp, info.clone()));
+        }
+        info
+    }
+
     pub fn get(&self, path: &Path) -> SignatureInfo {
         let Ok(meta) = std::fs::metadata(path) else {
             return SignatureInfo::of(SignatureStatus::Unavailable);

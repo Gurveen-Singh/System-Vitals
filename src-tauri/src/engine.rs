@@ -3,6 +3,7 @@
 use crate::baseline::Baseline;
 use crate::model::*;
 use crate::process_rules;
+use crate::startup::{self, StartupReport};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -28,6 +29,10 @@ pub struct Thresholds {
     pub vm_memory_percent: f64,
     /// Share of total CPU used by a single program.
     pub program_cpu_percent: f64,
+    /// Median time from sign-in to startup programs launching.
+    pub signin_slow_secs: f64,
+    /// Enabled non-Microsoft programs started automatically.
+    pub startup_items_many: usize,
 }
 
 impl Default for Thresholds {
@@ -48,6 +53,8 @@ impl Default for Thresholds {
             leak_growth_bytes_per_min: 50.0 * 1024.0 * 1024.0,
             vm_memory_percent: 25.0,
             program_cpu_percent: 25.0,
+            signin_slow_secs: 30.0,
+            startup_items_many: 8,
         }
     }
 }
@@ -466,7 +473,13 @@ const SCORED: [Category; 9] = [
 /// Categories without collected data are `None` and excluded; weights renormalize.
 /// Overall = average of the weighted mean and the worst category, so that one troubled
 /// area is not hidden by several healthy ones.
-pub fn score(w: &[Sample], findings: Vec<Finding>, t: &Thresholds) -> HealthReport {
+/// `extra` lists categories with data from outside the sample window (startup, stability).
+pub fn score(
+    w: &[Sample],
+    findings: Vec<Finding>,
+    t: &Thresholds,
+    extra: &[Category],
+) -> HealthReport {
     let has_data = |c: Category| -> bool {
         match c {
             Category::Cpu | Category::Memory => !w.is_empty(),
@@ -476,6 +489,7 @@ pub fn score(w: &[Sample], findings: Vec<Finding>, t: &Thresholds) -> HealthRepo
             Category::Thermal => w
                 .iter()
                 .any(|s| s.cpu_temp_c.value().is_some() || s.cpu_freq_percent.value().is_some()),
+            c if extra.contains(&c) => true,
             _ => false, // collectors arrive in later phases
         }
     };
@@ -490,7 +504,9 @@ pub fn score(w: &[Sample], findings: Vec<Finding>, t: &Thresholds) -> HealthRepo
     let categories: Vec<CategoryScore> = SCORED
         .iter()
         .map(|&c| {
-            let score = (has_data(c) && enough).then(|| {
+            // Startup and stability data do not depend on the sample window.
+            let ready = enough || extra.contains(&c);
+            let score = (has_data(c) && ready).then(|| {
                 let p: f64 = findings
                     .iter()
                     .filter(|f| f.category == c)
@@ -517,7 +533,9 @@ pub fn score(w: &[Sample], findings: Vec<Finding>, t: &Thresholds) -> HealthRepo
         _ => 0,
     };
     HealthReport {
-        overall: (den > 0.0).then(|| (num / den + worst) / 2.0),
+        // No overall score until the sample window is complete, so it is never based on
+        // startup data alone.
+        overall: (enough && den > 0.0).then(|| (num / den + worst) / 2.0),
         baseline_samples: 0,
         categories,
         findings,
@@ -545,8 +563,29 @@ pub fn analyze(w: &[Sample], t: &Thresholds) -> HealthReport {
 
 /// Like `analyze`, additionally comparing against this machine's saved history.
 pub fn analyze_with(w: &[Sample], t: &Thresholds, baseline: Option<&Baseline>) -> HealthReport {
+    analyze_all(w, t, baseline, None)
+}
+
+/// Everything: sample rules, baseline comparison, and startup and stability findings.
+pub fn analyze_all(
+    w: &[Sample],
+    t: &Thresholds,
+    baseline: Option<&Baseline>,
+    startup: Option<&StartupReport>,
+) -> HealthReport {
     let session = latest_session(w);
-    let mut report = score(recent(session, t), run_rules_with(session, t, baseline), t);
+    let mut findings = run_rules_with(session, t, baseline);
+    let mut extra = Vec::new();
+    if let Some(s) = startup {
+        findings.extend(startup::findings(s, t));
+        findings.sort_by(|a, b| {
+            b.severity
+                .cmp(&a.severity)
+                .then(b.confidence.total_cmp(&a.confidence))
+        });
+        extra = vec![Category::Startup, Category::Stability];
+    }
+    let mut report = score(recent(session, t), findings, t, &extra);
     // Zero until there is enough history to compare with.
     report.baseline_samples = baseline
         .filter(|b| b.cpu.is_some())
@@ -802,6 +841,37 @@ pub(crate) mod tests {
         let overall = r.overall.unwrap();
         assert!(worst < mean);
         assert!((overall - (mean + worst) / 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn startup_and_stability_are_scored_only_with_a_report() {
+        let w = win(20, |_, _| {});
+        let cat =
+            |r: &HealthReport, c| r.categories.iter().find(|x| x.category == c).unwrap().score;
+        let r = analyze(&w, &Thresholds::default());
+        assert_eq!(cat(&r, Category::Stability), None);
+        let report = StartupReport {
+            unexpected_shutdowns: vec![1],
+            ..Default::default()
+        };
+        let r = analyze_all(&w, &Thresholds::default(), None, Some(&report));
+        assert_eq!(cat(&r, Category::Startup), Some(100.0));
+        assert!(cat(&r, Category::Stability).unwrap() < 100.0);
+        assert_eq!(r.findings[0].id, "STAB-SHUTDOWN-001");
+    }
+
+    #[test]
+    fn startup_categories_are_scored_before_the_window_fills() {
+        let w = win(3, |_, _| {});
+        let report = StartupReport {
+            unexpected_shutdowns: vec![1],
+            ..Default::default()
+        };
+        let r = analyze_all(&w, &Thresholds::default(), None, Some(&report));
+        let cat = |c| r.categories.iter().find(|x| x.category == c).unwrap().score;
+        assert!(cat(Category::Stability).is_some());
+        assert_eq!(cat(Category::Cpu), None);
+        assert_eq!(r.overall, None);
     }
 
     #[test]

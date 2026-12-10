@@ -3,11 +3,13 @@ import Dashboard from "./pages/Dashboard";
 import Diagnostics from "./pages/Diagnostics";
 import Processes from "./pages/Processes";
 import Settings from "./pages/Settings";
+import Startup from "./pages/Startup";
 
 const NAV: { id: Page; label: string }[] = [
   { id: "dashboard", label: "Dashboard" },
   { id: "diagnostics", label: "Diagnostic Center" },
   { id: "processes", label: "Process Explorer" },
+  { id: "startup", label: "Startup" },
   { id: "settings", label: "Settings" },
 ];
 
@@ -38,6 +40,7 @@ export default function App() {
         {page === "dashboard" && <Dashboard />}
         {page === "diagnostics" && <Diagnostics />}
         {page === "processes" && <Processes />}
+        {page === "startup" && <Startup />}
         {page === "settings" && <Settings />}
       </main>
     </div>

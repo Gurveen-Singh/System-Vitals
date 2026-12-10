@@ -23,6 +23,21 @@ processes. Release builds, 2026-12-07: "before" is commit `c4bf4d8`; "after" is 
 A third run with the window at its default size (after the changes) gave 0.23 % / 121 MB shown and
 0.06 % / 113 MB minimized, with 8.5 KB/s writes shown.
 
+## After adding startup analysis, window maximized (2026-12-10)
+
+Release build of `a79d508` plus the Startup page; the Diagnostic Center now also reads the startup report
+(collected at most every 10 minutes, about 4 s the first time).
+
+| Metric | Shown (Dashboard) | Minimized | Target |
+|---|---|---|---|
+| CPU, share of whole machine | 0.35 % | 0.09 % | < 1 % |
+| Private memory, median / max | 130 / 135 MB | 99 / 123 MB | < 150 MB |
+| CPU, Rust process only | 0.09 % | 0.07 % | |
+| Process I/O writes | 48 KB/s | 0.6 KB/s | minimal |
+
+Shown-window CPU and memory are higher than in the previous run (0.22 %, 122 MB). With one run each on a machine in
+use, it is not known how much of that is the change and how much is variation.
+
 ## What changed between the runs
 - Polling stops while minimized. WebView2 kept `document.visibilityState` at "visible", so the backend now reports
   minimize and restore. Probe: 25 calls in 32 s before, none after.

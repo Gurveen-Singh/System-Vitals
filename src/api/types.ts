@@ -123,6 +123,8 @@ export interface Thresholds {
   leakGrowthBytesPerMin: number;
   vmMemoryPercent: number;
   programCpuPercent: number;
+  signinSlowSecs: number;
+  startupItemsMany: number;
 }
 
 export interface Settings {
@@ -135,4 +137,29 @@ export interface SettingsView {
   settings: Settings;
   defaults: Settings;
   warning: string | null;
+}
+
+export type StartupSource =
+  | "runKeyUser" | "runKeyMachine" | "startupFolderUser" | "startupFolderAllUsers" | "scheduledTask" | "service";
+export type StartupTrigger = "signIn" | "startUp" | "automatic" | "automaticDelayed";
+
+export interface StartupItem {
+  source: StartupSource;
+  trigger: StartupTrigger;
+  name: string;
+  command: string;
+  exePath: string | null;
+  enabled: boolean;
+  signature: { status: SignatureStatus; publisher: string | null };
+  microsoft: boolean;
+  running: { processes: number; memBytes: number | null } | null;
+}
+
+export interface StartupReport {
+  collectedMs: number;
+  items: StartupItem[];
+  signIns: { atMs: number; startupAfterMs: number | null }[];
+  boots: number[];
+  unexpectedShutdowns: number[];
+  problems: string[];
 }

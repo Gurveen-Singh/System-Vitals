@@ -8,6 +8,7 @@ use crate::signature::{SignatureCache, SignatureInfo, SignatureStatus};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use sysinfo::{
     CpuRefreshKind, Disks, MemoryRefreshKind, ProcessRefreshKind, ProcessesToUpdate, RefreshKind,
@@ -157,7 +158,7 @@ pub struct ProcessMonitor {
     sys: System,
     cores: f64,
     refreshed: Instant,
-    signatures: SignatureCache,
+    signatures: Arc<SignatureCache>,
     system_root: String,
     /// Configured executable per service name; looked up once.
     service_paths: HashMap<String, Option<String>>,
@@ -165,6 +166,11 @@ pub struct ProcessMonitor {
 
 impl ProcessMonitor {
     pub fn new() -> Self {
+        Self::with_signatures(Arc::new(SignatureCache::new()))
+    }
+
+    /// Shares signature results with other users of the cache.
+    pub fn with_signatures(signatures: Arc<SignatureCache>) -> Self {
         let mut sys = System::new_with_specifics(
             RefreshKind::nothing().with_cpu(CpuRefreshKind::everything()),
         );
@@ -178,7 +184,7 @@ impl ProcessMonitor {
             sys,
             cores,
             refreshed: Instant::now(),
-            signatures: SignatureCache::new(),
+            signatures,
             service_paths: HashMap::new(),
             system_root: std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()),
         }

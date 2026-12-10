@@ -23,6 +23,8 @@ Checks: `cargo test --lib`, `cargo clippy --all-targets -- -D warnings` (in `src
 - Rule engine: sustained CPU, thermal throttling, memory pressure / insufficient RAM, disk latency, low disk space, memory growth,
   WSL/VM memory, a single busy program, and departures from this machine's own history ([docs/rules.md](docs/rules.md)).
 - Transparent health score ([docs/scoring.md](docs/scoring.md)); sensors that are unavailable are shown as N/A and never lower the score.
+- Startup page: programs, scheduled tasks and services that start automatically, with publisher, on/off state
+  and current memory; sign-in timing and unexpected shutdowns.
 - Settings: sampling interval, retention and diagnostic thresholds, validated and applied without a restart.
 - Local history (7 days by default) in SQLite ([docs/schema.md](docs/schema.md)). No network access, no telemetry.
 

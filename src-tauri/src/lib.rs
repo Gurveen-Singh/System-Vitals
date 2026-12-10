@@ -2,17 +2,22 @@ pub mod baseline;
 pub mod classify;
 pub mod collector;
 pub mod engine;
+pub mod eventlog;
 pub mod model;
 pub mod ownership;
 pub mod process_rules;
 pub mod settings;
 pub mod signature;
+pub mod startup;
+pub mod startup_collect;
 pub mod store;
 
 use baseline::Baseline;
 use collector::{Collector, ProcessInfo, ProcessMonitor};
 use model::{HealthReport, HistoryPoint, Sample};
 use settings::{RING_CAPACITY, Settings};
+use signature::SignatureCache;
+use startup::StartupReport;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
@@ -26,9 +31,15 @@ const PERSIST_INTERVAL: Duration = Duration::from_secs(30);
 const MAINTENANCE_INTERVAL: Duration = Duration::from_secs(3600);
 /// Newer history is left out of the baseline, so a current problem is not "normal".
 const BASELINE_EXCLUDE_MS: i64 = 3600 * 1000;
+/// Startup items and sign-in history change rarely; reuse a report this long.
+const STARTUP_MAX_AGE: Duration = Duration::from_secs(600);
 
 struct AppState {
     processes: Mutex<ProcessMonitor>,
+    signatures: Arc<SignatureCache>,
+    /// Latest startup report and when it was collected. Held while collecting, so
+    /// concurrent requests wait for one collection instead of starting another.
+    startup: Mutex<Option<(Instant, StartupReport)>>,
     /// Samples saved by earlier runs. Shown in history charts, never diagnosed.
     earlier: Vec<Sample>,
     /// Samples collected by this run; the only input to the diagnostic engine.
@@ -50,6 +61,18 @@ struct SettingsView {
 }
 
 impl AppState {
+    fn startup_report(&self, max_age: Duration) -> StartupReport {
+        let mut cached = self.startup.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, report)) = cached.as_ref()
+            && at.elapsed() < max_age
+        {
+            return report.clone();
+        }
+        let report = startup_collect::collect(&self.signatures);
+        *cached = Some((Instant::now(), report.clone()));
+        report
+    }
+
     fn settings(&self) -> Settings {
         // A poisoned lock still holds a validated value: writes only assign it whole.
         self.settings
@@ -90,7 +113,16 @@ fn last_n(earlier: &[Sample], live: &VecDeque<Sample>, limit: usize) -> Vec<Hist
         .collect()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
+fn startup_report(state: tauri::State<'_, Shared>, refresh: bool) -> StartupReport {
+    state.startup_report(if refresh {
+        Duration::ZERO
+    } else {
+        STARTUP_MAX_AGE
+    })
+}
+
+#[tauri::command(async)]
 fn analyze_now(state: tauri::State<'_, Shared>) -> Result<HealthReport, String> {
     let window: Vec<Sample> = state
         .ring
@@ -100,10 +132,12 @@ fn analyze_now(state: tauri::State<'_, Shared>) -> Result<HealthReport, String> 
         .cloned()
         .collect();
     let baseline = state.baseline.read().map_err(|e| e.to_string())?.clone();
-    Ok(engine::analyze_with(
+    let startup = state.startup_report(STARTUP_MAX_AGE);
+    Ok(engine::analyze_all(
         &window,
         &state.settings().thresholds,
         Some(&baseline),
+        Some(&startup),
     ))
 }
 
@@ -163,8 +197,11 @@ pub fn run() {
                 prune(s, settings.retention_days);
                 earlier = s.recent(RING_CAPACITY).unwrap_or_default();
             }
+            let signatures = Arc::new(SignatureCache::new());
             let state: Shared = Arc::new(AppState {
-                processes: Mutex::new(ProcessMonitor::new()),
+                processes: Mutex::new(ProcessMonitor::with_signatures(signatures.clone())),
+                signatures,
+                startup: Mutex::default(),
                 earlier,
                 ring: Mutex::new(VecDeque::new()),
                 store: Mutex::new(store),
@@ -183,6 +220,7 @@ pub fn run() {
             current_sample,
             history,
             analyze_now,
+            startup_report,
             list_processes,
             get_settings,
             save_settings

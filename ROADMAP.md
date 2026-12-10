@@ -1,9 +1,11 @@
 # Roadmap and progress log
 
-## Done (verified: 53 Rust tests, 16 frontend tests, opt-in live CPU load test, clippy -D warnings, tsc, vite build)
+## Done (verified: 63 Rust tests, 18 frontend tests, opt-in live CPU load test, clippy -D warnings, tsc, vite build)
 - Phase 1: Tauri/React foundation, shared model, real collectors (sysinfo + PDH), dashboard.
 - Phase 2 (partial): 5 s sampler, ring buffer, SQLite persistence with retention, read-only process explorer.
 - Process explorer: parent/child tree, signatures, service mapping, classification with reasons.
+- Phase 4 (partial): Startup page: startup programs, tasks and services with publisher and state;
+  sign-in timing; unexpected shutdowns; three startup and stability rules.
 - Idle targets met in docs/benchmarks.md (0.22% CPU, 122 MB private with Dashboard maximized).
 - Phase 3 (partial): rule engine including WSL memory, single-program CPU and
   historical baselines (docs/rules.md), confidence, health score, diagnostics page.
@@ -17,7 +19,9 @@
 - Performance history page.
 - Settings still lacking: scan frequency, privacy controls (clear history), AI options, app resource limits.
 - Adaptive sampling (slower when the window is hidden).
-- Phase 4: startup/boot, event logs, storage analyzer, drivers, Docker/WSL/dev environment.
+- Phase 4: Windows event log analysis (crashes, driver and update failures), storage analyzer, drivers,
+  Docker/WSL/dev environment. Boot duration needs administrator rights.
+- Startup impact per program (only current memory is shown).
 - Phase 5: remediation framework (typed handlers, dry-run, elevation, rollback, before/after verification).
 - Phase 6: optional AI assistant. Phase 7: installer, updater, security review.
 - More component tests, end-to-end tests.
