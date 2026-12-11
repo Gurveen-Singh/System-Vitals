@@ -25,12 +25,29 @@ export function toChartRows(points: HistoryPoint[]): { rows: ChartRow[]; gaps: n
   return { rows, gaps };
 }
 
+// Creating a formatter is expensive, and the chart formats a label for every point on each redraw
+// to decide which labels fit. Formatters are made once and labels remembered.
+const TIME = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+const DATE = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
+const labels = new Map<string, string>();
+const MAX_LABELS = 4000;
+
 /** Time of day, with the date added when the data covers more than one day. */
 export function timeFormatter(points: HistoryPoint[]): (tsMs: number) => string {
-  const days = new Set(points.map((p) => new Date(p.tsMs).toDateString()));
+  // Earliest and latest rather than first and last: a clock change can put points out of order.
+  const times = points.map((p) => p.tsMs);
+  const multiDay =
+    times.length > 0 &&
+    new Date(Math.min(...times)).toDateString() !== new Date(Math.max(...times)).toDateString();
   return (tsMs) => {
-    const d = new Date(tsMs);
-    const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    return days.size > 1 ? `${d.toLocaleDateString([], { day: "numeric", month: "short" })} ${time}` : time;
+    const key = `${multiDay ? "d" : "t"}${tsMs}`;
+    let label = labels.get(key);
+    if (label === undefined) {
+      const time = TIME.format(tsMs);
+      label = multiDay ? `${DATE.format(tsMs)} ${time}` : time;
+      if (labels.size >= MAX_LABELS) labels.clear();
+      labels.set(key, label);
+    }
+    return label;
   };
 }

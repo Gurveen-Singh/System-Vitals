@@ -28,7 +28,8 @@
 - Phase 5: remediation framework (typed handlers, dry-run, elevation, rollback, before/after verification).
 - Phase 6: optional AI assistant. Phase 7: installer, updater, security review.
 - More component tests, end-to-end tests.
-- Investigate rising WebView2 CPU with the window shown (0.22 % to 0.51 % over four runs) and peak memory near 150 MB.
+- Dashboard chart redraws about 180 points every 10 s; refetching history less often would cut the remaining
+  WebView cost (docs/benchmarks.md, 2026-12-11).
 - Benchmarks still missing: Process Explorer open, battery, startup time, multi-hour runs.
 
 ## Known limitations

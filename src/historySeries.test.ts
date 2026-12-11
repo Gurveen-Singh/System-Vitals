@@ -29,4 +29,12 @@ describe("timeFormatter", () => {
     expect(twoDays.length).toBeGreaterThan(oneDay.length);
     expect(twoDays.endsWith(oneDay)).toBe(true);
   });
+
+  it("matches the browser's own time and date formatting", () => {
+    const t = noon + 123_456;
+    const format = timeFormatter([at(noon - 86_400_000), at(noon)]);
+    const expected = `${new Date(t).toLocaleDateString([], { day: "numeric", month: "short" })} ${new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+    expect(format(t)).toBe(expected);
+    expect(format(t)).toBe(expected); // remembered value
+  });
 });

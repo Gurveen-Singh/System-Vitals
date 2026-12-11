@@ -3,6 +3,8 @@
 Reproduce with `npm run tauri build -- --no-bundle`, then
 `powershell -ExecutionPolicy Bypass -File scripts\benchmark.ps1 -Maximize`.
 `scripts\probe-visibility.ps1` shows which backend calls the page makes when shown and minimized.
+`scripts\render-cost.ps1` splits CPU by page and WebView2 process type; `scripts\cdp-profile.mjs` profiles the
+page's JavaScript (both use a localhost debugging port on an instance they start).
 
 Setup for all runs: Intel i7-8550U (8 logical processors), 7.9 GB RAM, on AC power, machine in normal use, default
 settings (5 s sampling), about 2 minutes per phase after a 60 s warm-up. Totals cover the app and its 6 WebView2
@@ -54,6 +56,33 @@ Two consecutive runs of the same release build (`466563d` plus event-log analysi
 - Shown-window CPU has risen over the last runs (0.22, 0.35, 0.37, 0.51 %) while the Rust process stayed at
   0.04-0.09 %. The rise is in WebView2 drawing and has not been explained; the target is still met, with less margin.
 - Peak private memory with the window shown (142 MB) is close to the 150 MB target.
+
+## Investigation: rising WebView CPU (2026-12-11)
+
+Per-page measurement (`render-cost.ps1`, maximized, 60 s per page) showed the cost was the Dashboard's JavaScript:
+about 0.4 s of script per minute, against 0.05 s on Diagnostic Center and none on Settings. Layout, style and the
+GPU process were small; the Rust process stayed at about 0.05 %.
+
+A JavaScript profile attributed 224 of 429 ms per minute to the chart's time-label formatter
+(`src/historySeries.ts`). The chart library formats a label for every point on each redraw (every 10 s) to decide
+which labels fit, and each call created a new date formatter; once history spans more than one day, each label
+formats a date as well. That cost grows with saved history, which fits the rise across runs, but earlier builds
+were not profiled, so this is the likely rather than proven cause of the rise.
+
+Fix: formatters created once and labels remembered. Same measurements, release build:
+
+| Measure (Dashboard, maximized) | Before | After |
+|---|---|---|
+| JavaScript self time per minute (profile) | 429 ms | 304 ms |
+| Of which the label formatter | 224 ms | not among top functions |
+| Page script time per minute (two runs) | 0.39, 0.42 s | 0.26, 0.17 s |
+| WebView page process CPU (two runs) | 0.147, 0.141 % | 0.152, 0.086 % |
+| Benchmark CPU shown / minimized | 0.37 and 0.51 % / 0.41 and 0.06 % | 0.28 % / 0.04 % |
+| Benchmark private memory shown, median / max | 137 / 140, 129 / 142 MB | 132 / 135 MB |
+
+The reduction in JavaScript work is clear. Process-level CPU is lower in the benchmark but within the run-to-run
+variation seen before, so its size is not established. The remaining Dashboard cost is mostly the chart library
+redrawing about 180 points every 10 s.
 
 ## What changed between the runs
 - Polling stops while minimized. WebView2 kept `document.visibilityState` at "visible", so the backend now reports
