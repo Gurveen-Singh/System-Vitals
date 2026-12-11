@@ -31,7 +31,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use storage::StorageReport;
 use storage_scan::Progress;
-use tauri::{Emitter, Manager};
+use tauri::{Emitter, Manager, Runtime};
 
 const TOP_N: usize = 8;
 /// Samples are saved this often, whatever the sampling interval, to limit disk writes.
@@ -44,6 +44,8 @@ const BASELINE_EXCLUDE_MS: i64 = 3600 * 1000;
 const STARTUP_MAX_AGE: Duration = Duration::from_secs(600);
 
 struct AppState {
+    /// Whether the window is shown (not minimized), as last reported to the page.
+    window_shown: AtomicBool,
     processes: Mutex<ProcessMonitor>,
     signatures: Arc<SignatureCache>,
     /// Latest startup report and when it was collected. Held while collecting, so
@@ -92,6 +94,34 @@ impl AppState {
 }
 
 type Shared = Arc<AppState>;
+
+/// Records the window state and reports whether it differs from the last one reported.
+fn window_state_changed(last: &AtomicBool, shown: bool) -> bool {
+    last.swap(shown, Ordering::SeqCst) != shown
+}
+
+/// Reads the real window state from Windows and tells the page when it has changed.
+/// Called on every window event and on every sampler tick, so one missed event cannot
+/// leave the page polling while minimized (or paused while shown).
+fn sync_window_state<R: Runtime>(
+    minimized: tauri::Result<bool>,
+    emitter: &impl Emitter<R>,
+    state: &AppState,
+) {
+    let Ok(minimized) = minimized else {
+        return;
+    };
+    if window_state_changed(&state.window_shown, !minimized)
+        && let Err(e) = emitter.emit("window-shown", !minimized)
+    {
+        log::warn!("could not report window state: {e}");
+    }
+}
+
+#[tauri::command]
+fn window_shown(state: tauri::State<'_, Shared>) -> bool {
+    state.window_shown.load(Ordering::SeqCst)
+}
 
 /// The storage scan runs on its own thread, one at a time, and keeps the latest result.
 #[derive(Default)]
@@ -304,11 +334,11 @@ pub fn run() {
         // WebView2 keeps reporting the page as visible while the window is minimized, so
         // the frontend is told explicitly and can stop polling.
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Resized(_) = event
-                && let Ok(minimized) = window.is_minimized()
-                && let Err(e) = window.emit("window-shown", !minimized)
-            {
-                log::warn!("could not report window state: {e}");
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                return;
+            }
+            if let Some(state) = window.try_state::<Shared>() {
+                sync_window_state(window.is_minimized(), window, &state);
             }
         })
         .setup(|app| {
@@ -324,6 +354,7 @@ pub fn run() {
             }
             let signatures = Arc::new(SignatureCache::new());
             let state: Shared = Arc::new(AppState {
+                window_shown: AtomicBool::new(true),
                 processes: Mutex::new(ProcessMonitor::with_signatures(signatures.clone())),
                 signatures,
                 startup: Mutex::default(),
@@ -338,15 +369,17 @@ pub fn run() {
                 settings_warning: Mutex::new(warning),
             });
             app.manage(state.clone());
-            std::thread::Builder::new()
-                .name("sampler".into())
-                .spawn(move || sampler(state))?;
+            std::thread::Builder::new().name("sampler".into()).spawn({
+                let handle = app.handle().clone();
+                move || sampler(state, handle)
+            })?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             current_sample,
             history,
             analyze_now,
+            window_shown,
             startup_report,
             windows_health,
             start_storage_scan,
@@ -393,7 +426,7 @@ fn rebuild_baseline(state: &AppState) {
     }
 }
 
-fn sampler(state: Shared) {
+fn sampler<R: Runtime>(state: Shared, app: tauri::AppHandle<R>) {
     rebuild_baseline(&state);
     // Owned by this thread alone: nothing else may refresh it between samples.
     let mut collector = Collector::new();
@@ -402,6 +435,9 @@ fn sampler(state: Shared) {
     let mut persisted = Instant::now();
     let mut maintained = Instant::now();
     loop {
+        if let Some(window) = app.get_webview_window("main") {
+            sync_window_state(window.is_minimized(), &app, &state);
+        }
         let s = collector.sample(TOP_N);
         if let Ok(mut ring) = state.ring.lock() {
             if ring.len() == RING_CAPACITY {
@@ -455,6 +491,15 @@ mod tests {
             system_free_percent: u,
             top_procs: vec![],
         }
+    }
+
+    #[test]
+    fn window_state_is_reported_only_when_it_changes() {
+        let last = AtomicBool::new(true);
+        assert!(!window_state_changed(&last, true));
+        assert!(window_state_changed(&last, false));
+        assert!(!window_state_changed(&last, false));
+        assert!(window_state_changed(&last, true));
     }
 
     #[test]

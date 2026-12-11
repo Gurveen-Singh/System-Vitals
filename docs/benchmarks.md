@@ -104,6 +104,28 @@ reading. Open item in ROADMAP.md.
 A storage scan (on demand only) took 29-31 s and 12.3 CPU-seconds of one core for 328,000 files, at background
 priority.
 
+## Self-correcting minimize detection (2026-12-11)
+
+Investigation of the unexplained minimized readings: a stress test (`scripts/minimize-stress.ps1`, 81 checks of
+minimize, minimize-without-activating, restore and show-normal with varied timing, comparing the page's pause state
+with Windows' own) found **no** mismatch with the previous design, and starting the app minimized is not possible
+(Tauri ignores the start-minimized request). The cause of those readings remains unknown.
+
+The design was nevertheless changed so that no single event matters: the backend reads the real window state on
+every window event and on every sampler tick (5 s), and reports only changes; the page asks for the state at load
+instead of assuming "shown". Release build, after the change:
+
+| Check | Result |
+|---|---|
+| Stress test, 81 checks | 0 mismatches; page state set from the start |
+| Backend calls while minimized (32 s) | none |
+| Benchmark 1, shown / minimized CPU | 0.33 % / 0.07 % |
+| Benchmark 2, shown / minimized CPU | 0.38 % / 0.07 % |
+| Private memory shown, median / max | 136 / 138 and 134 / 137 MB |
+| Private memory minimized, median / max | 117 / 123 and 76 / 84 MB |
+
+Whether the earlier spikes can still happen is not known, because they were never reproduced.
+
 ## What changed between the runs
 - Polling stops while minimized. WebView2 kept `document.visibilityState` at "visible", so the backend now reports
   minimize and restore. Probe: 25 calls in 32 s before, none after.

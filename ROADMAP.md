@@ -32,8 +32,9 @@
 - More component tests, end-to-end tests.
 - Dashboard chart redraws about 180 points every 10 s; refetching history less often would cut the remaining
   WebView cost (docs/benchmarks.md, 2026-12-11).
-- Intermittent high minimized CPU (1.37 % once, 0.41 % once, normally under 0.1 %): not reproduced;
-  suspect a missed minimize notice. Make minimize detection independent of a single event, then re-measure.
+- Two unexplained high minimized CPU readings (1.37 %, 0.41 %); not reproduced by stress testing or five later
+  runs. Minimize detection is now self-correcting. Watch benchmark results for a recurrence.
+- No logging sink: `log::warn!` output is discarded, so rare problems leave no trace. Add a log file.
 - Benchmarks still missing: Process Explorer open, battery, startup time, multi-hour runs.
 
 ## Known limitations

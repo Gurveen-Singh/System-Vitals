@@ -35,6 +35,8 @@ Default mode is **Analyze Only**: this codebase currently contains no code that 
 - Saturation rules judge only `engine::recent` (the analysis window); only memory growth uses the whole session.
 - Offer a setting only if some rule actually reads it.
 - UI polling must go through React Query `refetchInterval`, which `src/visibility.ts` pauses while minimized; plain timers would keep running.
+  The window state comes from `sync_window_state` in lib.rs (every window event and sampler tick, changes only);
+  `scripts/minimize-stress.ps1` checks it against Windows.
 - Chart callbacks (tick and tooltip formatters) run for every point on every redraw: keep them cheap, never
   construct `Intl` formatters or call `toLocale*String` inside them.
 - After changing UI data flow or sampling, rerun `scripts/benchmark.ps1 -Maximize` and update docs/benchmarks.md.
