@@ -1,10 +1,12 @@
 //! Deterministic diagnostic engine: rules over a window of samples, then scoring.
 //! Rules never act on a single snapshot: each requires a sustained fraction of the window.
 use crate::baseline::Baseline;
+use crate::drives::Drive;
 use crate::health::{self, WindowsHealth};
 use crate::model::*;
 use crate::process_rules;
 use crate::startup::{self, StartupReport};
+use crate::storage::{self, StorageReport};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -36,6 +38,8 @@ pub struct Thresholds {
     pub startup_items_many: usize,
     /// Crashes or freezes of one program in 30 days.
     pub app_crashes_many: usize,
+    /// Reclaimable space worth reporting, in GB.
+    pub reclaimable_gb: f64,
 }
 
 impl Default for Thresholds {
@@ -59,6 +63,7 @@ impl Default for Thresholds {
             signin_slow_secs: 30.0,
             startup_items_many: 8,
             app_crashes_many: 3,
+            reclaimable_gb: 5.0,
         }
     }
 }
@@ -567,25 +572,45 @@ pub fn analyze(w: &[Sample], t: &Thresholds) -> HealthReport {
 
 /// Like `analyze`, additionally comparing against this machine's saved history.
 pub fn analyze_with(w: &[Sample], t: &Thresholds, baseline: Option<&Baseline>) -> HealthReport {
-    analyze_all(w, t, baseline, None, None)
+    analyze_all(
+        w,
+        t,
+        &Context {
+            baseline,
+            ..Context::default()
+        },
+    )
+}
+
+/// Inputs from outside the sample window. Each is optional.
+#[derive(Default, Clone, Copy)]
+pub struct Context<'a> {
+    pub baseline: Option<&'a Baseline>,
+    pub startup: Option<&'a StartupReport>,
+    pub windows_health: Option<&'a WindowsHealth>,
+    pub drives: Option<&'a [Drive]>,
+    pub storage: Option<&'a StorageReport>,
 }
 
 /// Everything: sample rules, baseline comparison, and startup and stability findings.
-pub fn analyze_all(
-    w: &[Sample],
-    t: &Thresholds,
-    baseline: Option<&Baseline>,
-    startup: Option<&StartupReport>,
-    windows_health: Option<&WindowsHealth>,
-) -> HealthReport {
+pub fn analyze_all(w: &[Sample], t: &Thresholds, ctx: &Context) -> HealthReport {
+    let baseline = ctx.baseline;
     let session = latest_session(w);
     let mut findings = run_rules_with(session, t, baseline);
     let mut extra = Vec::new();
-    if let Some(s) = startup {
+    if let Some(drives) = ctx.drives {
+        // Disk strain measured in this window makes a hard disk a likelier cause.
+        let strain = findings.iter().any(|f| {
+            f.id == "DISK-LATENCY-001"
+                || (f.id == "MEM-PRESSURE-001" && f.severity == Severity::High)
+        });
+        findings.extend(storage::findings(drives, ctx.storage, strain, t));
+    }
+    if let Some(s) = ctx.startup {
         findings.extend(startup::findings(s, t));
         extra.extend([Category::Startup, Category::Stability]);
     }
-    if let Some(h) = windows_health {
+    if let Some(h) = ctx.windows_health {
         findings.extend(health::findings(h, t));
         extra.extend([Category::Stability, Category::Drivers]);
     }
@@ -863,7 +888,14 @@ pub(crate) mod tests {
             unexpected_shutdowns: vec![1],
             ..Default::default()
         };
-        let r = analyze_all(&w, &Thresholds::default(), None, Some(&report), None);
+        let r = analyze_all(
+            &w,
+            &Thresholds::default(),
+            &Context {
+                startup: Some(&report),
+                ..Context::default()
+            },
+        );
         assert_eq!(cat(&r, Category::Startup), Some(100.0));
         assert!(cat(&r, Category::Stability).unwrap() < 100.0);
         assert_eq!(r.findings[0].id, "STAB-SHUTDOWN-001");
@@ -876,7 +908,14 @@ pub(crate) mod tests {
             unexpected_shutdowns: vec![1],
             ..Default::default()
         };
-        let r = analyze_all(&w, &Thresholds::default(), None, Some(&report), None);
+        let r = analyze_all(
+            &w,
+            &Thresholds::default(),
+            &Context {
+                startup: Some(&report),
+                ..Context::default()
+            },
+        );
         let cat = |c| r.categories.iter().find(|x| x.category == c).unwrap().score;
         assert!(cat(Category::Stability).is_some());
         assert_eq!(cat(Category::Cpu), None);

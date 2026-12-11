@@ -27,6 +27,8 @@ Checks: `cargo test --lib`, `cargo clippy --all-targets -- -D warnings` (in `src
   and current memory; sign-in timing and unexpected shutdowns.
 - Windows health from the event logs: program crashes, blue screens, service and driver failures, disk and
   hardware errors, failed updates and pending restarts.
+- Storage page: drive types (SSD/HDD, bus, model) and an on-demand scan showing what uses space, what could
+  be freed and how safely, with a preview. Nothing is deleted ([docs/storage.md](docs/storage.md)).
 - Settings: sampling interval, retention and diagnostic thresholds, validated and applied without a restart.
 - Local history (7 days by default) in SQLite ([docs/schema.md](docs/schema.md)). No network access, no telemetry.
 

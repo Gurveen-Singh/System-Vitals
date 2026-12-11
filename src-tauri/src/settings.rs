@@ -28,7 +28,7 @@ impl Settings {
     /// All problems at once, so the user can fix them in one pass.
     pub fn validate(&self) -> Result<(), String> {
         let t = &self.thresholds;
-        let ranges: [(&str, f64, f64, f64); 20] = [
+        let ranges: [(&str, f64, f64, f64); 21] = [
             (
                 "Sampling interval (s)",
                 self.sample_interval_secs as f64,
@@ -82,6 +82,7 @@ impl Settings {
                 1.0,
                 100.0,
             ),
+            ("Reclaimable space (GB)", t.reclaimable_gb, 0.5, 1000.0),
             ("Low free space (%)", t.free_space_low_percent, 1.0, 50.0),
             (
                 "Memory growth (MB/min)",

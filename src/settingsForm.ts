@@ -53,6 +53,7 @@ export const SECTIONS: { title: string; fields: Field[] }[] = [
       { key: "diskBusyPercent", label: "Busy disk (%)", help: "50–100." },
       { key: "diskLatencyMs", label: "Slow disk latency (ms)", help: "5–2000." },
       { key: "diskQueue", label: "Long disk queue", help: "1–100." },
+      { key: "reclaimableGb", label: "Reclaimable space worth reporting (GB)", help: "0.5–1000. Needs a storage scan." },
       { key: "freeSpaceLowPercent", label: "Low free space (%)", help: "1–50." },
     ],
   },

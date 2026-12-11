@@ -1,6 +1,7 @@
 pub mod baseline;
 pub mod classify;
 pub mod collector;
+pub mod drives;
 pub mod engine;
 pub mod eventlog;
 pub mod health;
@@ -12,6 +13,8 @@ pub mod settings;
 pub mod signature;
 pub mod startup;
 pub mod startup_collect;
+pub mod storage;
+pub mod storage_scan;
 pub mod store;
 
 use baseline::Baseline;
@@ -23,8 +26,11 @@ use signature::SignatureCache;
 use startup::StartupReport;
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
+use storage::StorageReport;
+use storage_scan::Progress;
 use tauri::{Emitter, Manager};
 
 const TOP_N: usize = 8;
@@ -44,6 +50,7 @@ struct AppState {
     /// concurrent requests wait for one collection instead of starting another.
     startup: Mutex<Option<(Instant, StartupReport)>>,
     windows_health: Mutex<Option<(Instant, WindowsHealth)>>,
+    storage: StorageJob,
     /// Samples saved by earlier runs. Shown in history charts, never diagnosed.
     earlier: Vec<Sample>,
     /// Samples collected by this run; the only input to the diagnostic engine.
@@ -85,6 +92,28 @@ impl AppState {
 }
 
 type Shared = Arc<AppState>;
+
+/// The storage scan runs on its own thread, one at a time, and keeps the latest result.
+#[derive(Default)]
+struct StorageJob {
+    running: AtomicBool,
+    progress: Arc<Progress>,
+    started: Mutex<Option<Instant>>,
+    last: Mutex<Option<StorageReport>>,
+}
+
+const STORAGE_SCAN_BUDGET: Duration = Duration::from_secs(120);
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StorageStatus {
+    running: bool,
+    files: u64,
+    bytes: u64,
+    elapsed_ms: u64,
+    drives: Vec<drives::Drive>,
+    last: Option<StorageReport>,
+}
 
 /// Returns the stored value if younger than `max_age`, otherwise makes a new one. The lock
 /// is held while making it, so concurrent requests share one collection.
@@ -151,6 +180,60 @@ fn windows_health(state: tauri::State<'_, Shared>, refresh: bool) -> WindowsHeal
     })
 }
 
+#[tauri::command]
+fn start_storage_scan(state: tauri::State<'_, Shared>) -> Result<(), String> {
+    let job = &state.storage;
+    if job.running.swap(true, Ordering::SeqCst) {
+        return Err("A scan is already running".into());
+    }
+    job.progress.files.store(0, Ordering::Relaxed);
+    job.progress.bytes.store(0, Ordering::Relaxed);
+    job.progress.cancel.store(false, Ordering::Relaxed);
+    *job.started.lock().map_err(|e| e.to_string())? = Some(Instant::now());
+    let state = Arc::clone(&state);
+    let spawned = std::thread::Builder::new()
+        .name("storage-scan".into())
+        .spawn(move || {
+            storage_scan::background_priority();
+            let report = storage_scan::scan(
+                &storage_scan::default_places(),
+                &state.storage.progress,
+                STORAGE_SCAN_BUDGET,
+            );
+            if let Ok(mut last) = state.storage.last.lock() {
+                *last = Some(report);
+            }
+            state.storage.running.store(false, Ordering::SeqCst);
+        });
+    if let Err(e) = spawned {
+        job.running.store(false, Ordering::SeqCst);
+        return Err(e.to_string());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn cancel_storage_scan(state: tauri::State<'_, Shared>) {
+    state.storage.progress.cancel.store(true, Ordering::Relaxed);
+}
+
+#[tauri::command(async)]
+fn storage_status(state: tauri::State<'_, Shared>) -> Result<StorageStatus, String> {
+    let job = &state.storage;
+    Ok(StorageStatus {
+        running: job.running.load(Ordering::SeqCst),
+        files: job.progress.files.load(Ordering::Relaxed),
+        bytes: job.progress.bytes.load(Ordering::Relaxed),
+        elapsed_ms: job
+            .started
+            .lock()
+            .map_err(|e| e.to_string())?
+            .map_or(0, |s| s.elapsed().as_millis() as u64),
+        drives: drives::list(),
+        last: job.last.lock().map_err(|e| e.to_string())?.clone(),
+    })
+}
+
 #[tauri::command(async)]
 fn analyze_now(state: tauri::State<'_, Shared>) -> Result<HealthReport, String> {
     let window: Vec<Sample> = state
@@ -162,12 +245,24 @@ fn analyze_now(state: tauri::State<'_, Shared>) -> Result<HealthReport, String> 
         .collect();
     let baseline = state.baseline.read().map_err(|e| e.to_string())?.clone();
     let startup = state.startup_report(STARTUP_MAX_AGE);
+    let health = state.windows_health(STARTUP_MAX_AGE);
+    let drives = drives::list();
+    let storage = state
+        .storage
+        .last
+        .lock()
+        .map_err(|e| e.to_string())?
+        .clone();
     Ok(engine::analyze_all(
         &window,
         &state.settings().thresholds,
-        Some(&baseline),
-        Some(&startup),
-        Some(&state.windows_health(STARTUP_MAX_AGE)),
+        &engine::Context {
+            baseline: Some(&baseline),
+            startup: Some(&startup),
+            windows_health: Some(&health),
+            drives: Some(&drives),
+            storage: storage.as_ref(),
+        },
     ))
 }
 
@@ -233,6 +328,7 @@ pub fn run() {
                 signatures,
                 startup: Mutex::default(),
                 windows_health: Mutex::default(),
+                storage: StorageJob::default(),
                 earlier,
                 ring: Mutex::new(VecDeque::new()),
                 store: Mutex::new(store),
@@ -253,6 +349,9 @@ pub fn run() {
             analyze_now,
             startup_report,
             windows_health,
+            start_storage_scan,
+            cancel_storage_scan,
+            storage_status,
             list_processes,
             get_settings,
             save_settings

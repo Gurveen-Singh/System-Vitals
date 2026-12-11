@@ -84,6 +84,26 @@ The reduction in JavaScript work is clear. Process-level CPU is lower in the ben
 variation seen before, so its size is not established. The remaining Dashboard cost is mostly the chart library
 redrawing about 180 points every 10 s.
 
+## After adding the storage analyzer (2026-12-11)
+
+Release build of `9288202` plus the label fix and the storage analyzer.
+
+| Metric | Run 1 shown | Run 2 shown | Run 1 minimized | Run 2 minimized | Target |
+|---|---|---|---|---|---|
+| CPU, share of whole machine | 0.44 % | 0.24 % | **1.37 %** | 0.29 % | < 1 % |
+| CPU, Rust process only | 0.05 % | 0.05 % | **0.57 %** | 0.06 % | |
+| Private memory, median / max | 135 / 141 MB | 131 / 133 MB | 128 / 145 MB | 77 / 98 MB | < 150 MB |
+
+Run 1's minimized phase missed the target. It did not repeat in three further checks of the same build:
+`probe-visibility.ps1` (no backend calls while minimized), `thread-cpu.ps1` (Rust process 0.039 % over 180 s
+minimized, every 10 s slice between 0.02 and 0.08 CPU-seconds, no bursts) and run 2. Run 1's minimized memory also
+stayed high, as if the page had kept working; one explanation is that the minimize notice was missed once, so the
+page kept polling, but this has not been shown. Earlier run A (2026-12-10) had a similar unexplained minimized
+reading. Open item in ROADMAP.md.
+
+A storage scan (on demand only) took 29-31 s and 12.3 CPU-seconds of one core for 328,000 files, at background
+priority.
+
 ## What changed between the runs
 - Polling stops while minimized. WebView2 kept `document.visibilityState` at "visible", so the backend now reports
   minimize and restore. Probe: 25 calls in 32 s before, none after.

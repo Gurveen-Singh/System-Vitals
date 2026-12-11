@@ -126,6 +126,7 @@ export interface Thresholds {
   signinSlowSecs: number;
   startupItemsMany: number;
   appCrashesMany: number;
+  reclaimableGb: number;
 }
 
 export interface Settings {
@@ -182,4 +183,61 @@ export interface WindowsHealth {
   events: HealthEvent[];
   restartPending: boolean | null;
   problems: string[];
+}
+
+export interface Drive {
+  mount: string;
+  fileSystem: string;
+  totalBytes: number;
+  freeBytes: number;
+  removable: boolean;
+  system: boolean;
+  media: "ssd" | "hdd" | "unknown";
+  bus: string | null;
+  model: string | null;
+}
+
+export type Safety = "safe" | "moderate" | "advanced" | "never";
+export type StorageKind =
+  | "tempFiles" | "recycleBin" | "crashReports" | "browserCaches" | "developerCaches"
+  | "windowsUpdateCache" | "previousWindows" | "virtualDisks" | "systemFiles" | "personalFiles";
+export type LocationStatus = "measured" | "partial" | "absent" | "needsAdministrator" | "incomplete";
+
+export interface FileItem {
+  path: string;
+  bytes: number;
+  modifiedMs: number | null;
+}
+
+export interface StorageCategory {
+  kind: StorageKind;
+  safety: Safety;
+  bytes: number;
+  reclaimableBytes: number;
+  reclaimableFiles: number;
+  locations: { path: string; bytes: number; files: number; status: LocationStatus }[];
+  preview: FileItem[];
+  advice: string;
+}
+
+export interface StorageReport {
+  startedMs: number;
+  finishedMs: number;
+  profilePath: string;
+  profileBytes: number;
+  filesScanned: number;
+  complete: boolean;
+  unreadableFolders: number;
+  categories: StorageCategory[];
+  folders: { path: string; bytes: number; depth: number }[];
+  largestFiles: FileItem[];
+}
+
+export interface StorageStatus {
+  running: boolean;
+  files: number;
+  bytes: number;
+  elapsedMs: number;
+  drives: Drive[];
+  last: StorageReport | null;
 }
