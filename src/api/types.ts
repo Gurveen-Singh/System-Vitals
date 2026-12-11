@@ -128,6 +128,8 @@ export interface Thresholds {
   startupItemsMany: number;
   appCrashesMany: number;
   reclaimableGb: number;
+  devServersMany: number;
+  virtualDiskLargeGb: number;
 }
 
 export interface Settings {
@@ -242,4 +244,35 @@ export interface StorageStatus {
   elapsedMs: number;
   drives: Drive[];
   last: StorageReport | null;
+}
+
+export type DockerState = "notInstalled" | "notRunning" | "running" | "unreachable";
+export type DevKind = "devServer" | "buildDaemon" | "database" | "runtime";
+
+export interface DevReport {
+  collectedMs: number;
+  wsl: {
+    distros: { name: string; version: number; default: boolean }[];
+    virtualDisks: { path: string; bytes: number; owner: string }[];
+    vmRunning: boolean;
+    vmMemoryBytes: number | null;
+    memoryLimit: string | null;
+    configFound: boolean;
+  };
+  docker: {
+    state: DockerState;
+    version: string | null;
+    detail: string | null;
+    space: {
+      images: number; imagesBytes: number; unusedImagesBytes: number; buildCacheBytes: number;
+      buildCacheReclaimable: number; volumes: number; volumesBytes: number; stoppedContainersBytes: number;
+    } | null;
+    containers: { name: string; image: string; state: string; status: string; writableBytes: number }[];
+  };
+  apps: { name: string; processes: number; memBytes: number }[];
+  processes: {
+    pid: number; name: string; kind: DevKind; tool: string | null; ports: number[];
+    memBytes: number; uptimeSecs: number; orphaned: boolean; command: string;
+  }[];
+  problems: string[];
 }

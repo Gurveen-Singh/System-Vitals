@@ -30,6 +30,8 @@ Checks: `cargo test --lib`, `cargo clippy --all-targets -- -D warnings` (in `src
 - Storage page: drive types (SSD/HDD, bus, model) and an on-demand scan showing what uses space, what could
   be freed and how safely, with a preview. Nothing is deleted ([docs/storage.md](docs/storage.md)).
 - A local log file for troubleshooting, shown in Settings. It contains no file names, user names or event text.
+- Developer page: WSL distributions and virtual disks, Docker containers and space (read through Docker's own
+  API), development servers, build daemons, databases and left-behind processes ([docs/developer.md](docs/developer.md)).
 - Settings: sampling interval, retention and diagnostic thresholds, validated and applied without a restart.
 - Local history (7 days by default) in SQLite ([docs/schema.md](docs/schema.md)). No network access, no telemetry.
 

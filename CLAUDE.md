@@ -12,6 +12,8 @@ Default mode is **Analyze Only**: this codebase currently contains no code that 
 - `cd src-tauri && cargo test --release --lib startup_report -- --ignored --nocapture` — what this machine starts automatically.
 - `cd src-tauri && cargo test --lib health_report -- --ignored --nocapture` — this machine's Windows health events.
 - `cd src-tauri && cargo test --release --lib storage_report -- --ignored --nocapture` — scan this machine's storage (about 30 s).
+- `cd src-tauri && cargo test --lib dev_report -- --ignored --nocapture` — this machine's WSL, Docker and dev processes.
+- `powershell -File scripts\crash-count.ps1 -Exe <test exe>` — count real crashes of the test executable.
 - `cd src-tauri && cargo test --lib classification_report -- --ignored --nocapture` — classify this machine's processes.
 - `npx tsc --noEmit` and `npm run build` — frontend checks.
 - On this machine `cargo` is at `%USERPROFILE%\.cargo\bin`; add it to PATH in PowerShell (Git Bash does not pick it up).
@@ -28,6 +30,8 @@ Default mode is **Analyze Only**: this codebase currently contains no code that 
 - `src/processTree.ts` — parent/child tree; guards against reused parent PIDs.
 - `settings.rs` — validated JSON settings (`settings.json` in app data); an invalid file is never overwritten silently.
 - `report_cache.rs` — slow reports (startup, event logs): collected at launch in parallel, refreshed in the background after 10 min, never collected twice at once.
+- `docker.rs` (read-only Engine API client over the named pipe, 5 s timeout), `devenv_collect.rs` (WSL registry, .wslconfig, virtual disks, dev processes, listening ports), `devenv.rs` (rules). See docs/developer.md.
+- `winreg.rs` — shared read-only registry helpers.
 - `logging.rs` — JSON-lines log file in the app's local log folder (`%LOCALAPPDATA%\dev.systemvitals.app\logs`), 1 MB x 4 files, panic hook.
 - `store.rs` — SQLite (JSON payload per sample, retention from settings, default 7 days). `lib.rs` — state, sampler thread (interval from settings, default 5 s), Tauri commands.
 
@@ -60,4 +64,4 @@ Default mode is **Analyze Only**: this codebase currently contains no code that 
 - CPU temperature is always `Unsupported` (no reliable unprivileged source yet).
 - "Pages Input/sec" is used as the hard-fault proxy; it also counts file-backed reads, so it can overstate paging.
 - Boot duration is not available without administrator rights; sign-in time is measured instead.
-- Docker/WSL, remediation, AI assistant are not implemented yet.
+- Docker data needs Docker Desktop running; remediation, AI assistant are not implemented yet.

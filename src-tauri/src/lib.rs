@@ -1,6 +1,9 @@
 pub mod baseline;
 pub mod classify;
 pub mod collector;
+pub mod devenv;
+pub mod devenv_collect;
+pub mod docker;
 pub mod drives;
 pub mod engine;
 pub mod eventlog;
@@ -18,9 +21,11 @@ pub mod startup_collect;
 pub mod storage;
 pub mod storage_scan;
 pub mod store;
+pub mod winreg;
 
 use baseline::Baseline;
 use collector::{Collector, ProcessInfo, ProcessMonitor};
+use devenv::DevReport;
 use health::WindowsHealth;
 use model::{HealthReport, HistoryPoint, Sample};
 use report_cache::ReportCache;
@@ -48,6 +53,8 @@ const BASELINE_EXCLUDE_MS: i64 = 3600 * 1000;
 const SLOW_ANALYSIS: Duration = Duration::from_secs(1);
 const SLOW_SAMPLE: Duration = Duration::from_secs(2);
 const REPORT_MAX_AGE: Duration = Duration::from_secs(600);
+/// Development processes come and go; the developer report is refreshed more often.
+const DEV_MAX_AGE: Duration = Duration::from_secs(120);
 
 struct AppState {
     /// Whether the window is shown (not minimized), as last reported to the page.
@@ -60,6 +67,7 @@ struct AppState {
     /// concurrent requests wait for one collection instead of starting another.
     startup: ReportCache<StartupReport>,
     windows_health: ReportCache<WindowsHealth>,
+    dev: ReportCache<DevReport>,
     storage: StorageJob,
     /// Samples saved by earlier runs. Shown in history charts, never diagnosed.
     earlier: Vec<Sample>,
@@ -97,6 +105,19 @@ impl AppState {
             );
             r
         }
+    }
+
+    fn collect_dev(&self) -> DevReport {
+        let started = Instant::now();
+        let r = devenv_collect::collect();
+        log::info!(
+            "developer report: docker {:?}, {} WSL distributions, {} processes, {} ms",
+            r.docker.state,
+            r.wsl.distros.len(),
+            r.processes.len(),
+            started.elapsed().as_millis()
+        );
+        r
     }
 
     fn collect_windows_health(&self) -> WindowsHealth {
@@ -198,7 +219,7 @@ type Collect = fn(&AppState);
 /// Refreshes the startup and event-log reports that are missing or older than
 /// `REPORT_MAX_AGE`, in parallel, on background threads. Nothing waits for it.
 fn refresh_reports_in_background(state: &Shared) {
-    let jobs: [(&str, bool, Collect); 2] = [
+    let jobs: [(&str, bool, Collect); 3] = [
         (
             "startup-report",
             state.startup.needs_refresh(REPORT_MAX_AGE),
@@ -211,6 +232,13 @@ fn refresh_reports_in_background(state: &Shared) {
             state.windows_health.needs_refresh(REPORT_MAX_AGE),
             |s| {
                 s.windows_health.refresh(|| s.collect_windows_health());
+            },
+        ),
+        (
+            "developer-report",
+            state.dev.needs_refresh(DEV_MAX_AGE),
+            |s| {
+                s.dev.refresh(|| s.collect_dev());
             },
         ),
     ];
@@ -345,6 +373,16 @@ fn storage_status(state: tauri::State<'_, Shared>) -> Result<StorageStatus, Stri
 }
 
 #[tauri::command(async)]
+fn dev_report(state: tauri::State<'_, Shared>, refresh: bool) -> DevReport {
+    if refresh {
+        return state.dev.collect_now(|| state.collect_dev());
+    }
+    let report = state.dev.get_or_collect(|| state.collect_dev());
+    refresh_reports_in_background(&state);
+    report
+}
+
+#[tauri::command(async)]
 fn analyze_now(state: tauri::State<'_, Shared>) -> Result<HealthReport, String> {
     let started = Instant::now();
     let window: Vec<Sample> = state
@@ -358,6 +396,7 @@ fn analyze_now(state: tauri::State<'_, Shared>) -> Result<HealthReport, String> 
     // Never wait for slow reports: use what is ready, refresh the rest in the background.
     let startup = state.startup.peek();
     let health = state.windows_health.peek();
+    let dev = state.dev.peek();
     refresh_reports_in_background(&state);
     let drives = drives::list();
     let storage = state
@@ -373,6 +412,7 @@ fn analyze_now(state: tauri::State<'_, Shared>) -> Result<HealthReport, String> 
             baseline: Some(&baseline),
             startup: startup.as_ref(),
             windows_health: health.as_ref(),
+            dev: dev.as_ref(),
             drives: Some(&drives),
             storage: storage.as_ref(),
         },
@@ -462,6 +502,7 @@ pub fn run() {
                 signatures,
                 startup: ReportCache::default(),
                 windows_health: ReportCache::default(),
+                dev: ReportCache::default(),
                 storage: StorageJob::default(),
                 earlier,
                 ring: Mutex::new(VecDeque::new()),
@@ -488,6 +529,7 @@ pub fn run() {
             sync_window,
             startup_report,
             windows_health,
+            dev_report,
             start_storage_scan,
             cancel_storage_scan,
             storage_status,

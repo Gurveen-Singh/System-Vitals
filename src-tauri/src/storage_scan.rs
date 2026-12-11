@@ -166,7 +166,7 @@ fn attributes(_meta: &std::fs::Metadata) -> u32 {
 
 /// Space a sparse or compressed file actually occupies.
 #[cfg(windows)]
-fn on_disk(path: &Path) -> Option<u64> {
+pub(crate) fn on_disk(path: &Path) -> Option<u64> {
     use windows::Win32::Storage::FileSystem::GetCompressedFileSizeW;
     use windows::core::HSTRING;
     let mut high = 0u32;
@@ -176,7 +176,7 @@ fn on_disk(path: &Path) -> Option<u64> {
 }
 
 #[cfg(not(windows))]
-fn on_disk(_path: &Path) -> Option<u64> {
+pub(crate) fn on_disk(_path: &Path) -> Option<u64> {
     None
 }
 

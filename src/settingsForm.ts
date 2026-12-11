@@ -48,6 +48,13 @@ export const SECTIONS: { title: string; fields: Field[] }[] = [
     ],
   },
   {
+    title: "Developer",
+    fields: [
+      { key: "devServersMany", label: "Development servers at once", help: "1–50." },
+      { key: "virtualDiskLargeGb", label: "Large WSL or Docker virtual disk (GB)", help: "1–4000." },
+    ],
+  },
+  {
     title: "Storage",
     fields: [
       { key: "diskBusyPercent", label: "Busy disk (%)", help: "50–100." },
@@ -60,7 +67,7 @@ export const SECTIONS: { title: string; fields: Field[] }[] = [
 ];
 
 const FIELDS = SECTIONS.flatMap((s) => s.fields);
-const INTEGERS: ReadonlySet<Key> = new Set(["sampleIntervalSecs", "retentionDays", "windowSecs", "minSamples", "startupItemsMany", "appCrashesMany"]);
+const INTEGERS: ReadonlySet<Key> = new Set(["sampleIntervalSecs", "retentionDays", "windowSecs", "minSamples", "startupItemsMany", "appCrashesMany", "devServersMany"]);
 
 export type Draft = Partial<Record<Key, string>>;
 

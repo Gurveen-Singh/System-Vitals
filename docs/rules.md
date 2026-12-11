@@ -19,6 +19,7 @@ All thresholds named below are configurable in Settings. "Sustained" means breac
 | `STAB-SHUTDOWN-001` | Any unexpected shutdown (Kernel-Power 41) in the last 30 days | Low; Moderate from 3 |
 | `STOR-HDD-001` | The system drive is a hard disk (see docs/storage.md) | Low; Moderate with measured disk strain |
 | `STOR-RECLAIM-001` | A storage scan found at least 5 GB reclaimable (1 GB when space is low) | Low; Moderate when space is low |
+| `DEV-*` | WSL, Docker and development-process rules: see docs/developer.md | Low |
 | `HEALTH-CRASH-*` | One program crashed or froze at least 3 times in 30 days (configurable) | Moderate; High at 3 times the limit |
 | `HEALTH-BSOD-001` | Any blue screen (WER-SystemErrorReporting 1001) | High |
 | `HEALTH-SERVICE-001` | A service failed to start or stopped unexpectedly at least twice | Low; Moderate from 10 events |

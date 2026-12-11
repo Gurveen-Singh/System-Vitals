@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { HealthReport, HistoryPoint, ProcessInfo, Sample, Settings, SettingsView, StartupReport, StorageStatus, WindowsHealth } from "./types";
+import type { DevReport, HealthReport, HistoryPoint, ProcessInfo, Sample, Settings, SettingsView, StartupReport, StorageStatus, WindowsHealth } from "./types";
 
 export const api = {
   currentSample: () => invoke<Sample>("current_sample"),
@@ -11,6 +11,7 @@ export const api = {
   storageStatus: () => invoke<StorageStatus>("storage_status"),
   startStorageScan: () => invoke<void>("start_storage_scan"),
   cancelStorageScan: () => invoke<void>("cancel_storage_scan"),
+  devReport: (refresh: boolean) => invoke<DevReport>("dev_report", { refresh }),
   settings: () => invoke<SettingsView>("get_settings"),
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
 };

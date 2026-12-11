@@ -150,6 +150,17 @@ Changes, so that a wrong "minimized" cannot persist whatever its cause:
 Final release build: 0 wrong states in 16 launches; benchmark 0.28 % CPU shown, 0.05 % minimized; 140 MB peak
 private memory shown.
 
+## After adding the developer environment (2026-12-11)
+
+| Metric | Shown (Dashboard) | Minimized | Target |
+|---|---|---|---|
+| CPU, share of whole machine | 0.34 % | 0.05 % | < 1 % |
+| Private memory, median / max | 141 / **146 MB** | 104 / 104 MB | < 150 MB |
+
+Peak private memory with the window shown has risen across releases (128, 135, 140, 144, 146 MB) and is now 4 MB
+below the target. Almost all of it is WebView2; the Rust process holds about 15 MB. Every page is in the main
+JavaScript bundle; loading pages on demand is the first thing to try.
+
 ## What changed between the runs
 - Polling stops while minimized. WebView2 kept `document.visibilityState` at "visible", so the backend now reports
   minimize and restore. Probe: 25 calls in 32 s before, none after.

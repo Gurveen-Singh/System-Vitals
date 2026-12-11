@@ -202,8 +202,8 @@ fn running_programs() -> HashMap<String, (u32, u64)> {
 mod win {
     use super::RawItem;
     use crate::startup::{StartupSource, StartupTrigger};
+    use crate::winreg::{text, values};
     use std::collections::HashMap;
-    use windows::Win32::Foundation::*;
     use windows::Win32::System::Com::*;
     use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
     use windows::Win32::System::Registry::*;
@@ -211,7 +211,7 @@ mod win {
     use windows::Win32::System::TaskScheduler::*;
     use windows::Win32::System::Variant::VARIANT;
     use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
-    use windows::core::{BSTR, Interface, PCWSTR, PWSTR};
+    use windows::core::{BSTR, Interface, PCWSTR};
 
     const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
     const RUN_32: &str = r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run";
@@ -255,75 +255,6 @@ mod win {
             }
             String::from_utf16_lossy(&buf[..n as usize - 1])
         }
-    }
-
-    /// Values of a registry key: (name, type, data). Empty if the key does not exist.
-    fn values(root: HKEY, path: &str) -> Result<Vec<(String, u32, Vec<u8>)>, WIN32_ERROR> {
-        let mut out = Vec::new();
-        let p = wide(path);
-        // SAFETY: the key is closed below; buffer lengths are passed with the buffers and
-        // reset before each call.
-        unsafe {
-            let mut key = HKEY::default();
-            let r = RegOpenKeyExW(
-                root,
-                PCWSTR(p.as_ptr()),
-                None,
-                KEY_READ | KEY_WOW64_64KEY,
-                &mut key,
-            );
-            if r == ERROR_FILE_NOT_FOUND {
-                return Ok(out);
-            }
-            if r != ERROR_SUCCESS {
-                return Err(r);
-            }
-            let mut data = vec![0u8; 4096];
-            let mut index = 0;
-            loop {
-                let mut name = [0u16; 16384];
-                let mut name_len = name.len() as u32;
-                let mut data_len = data.len() as u32;
-                let mut kind = 0u32;
-                let r = RegEnumValueW(
-                    key,
-                    index,
-                    Some(PWSTR(name.as_mut_ptr())),
-                    &mut name_len,
-                    None,
-                    Some(&mut kind),
-                    Some(data.as_mut_ptr()),
-                    Some(&mut data_len),
-                );
-                if r == ERROR_MORE_DATA {
-                    data.resize(data_len as usize, 0);
-                    continue;
-                }
-                if r != ERROR_SUCCESS {
-                    break;
-                }
-                out.push((
-                    String::from_utf16_lossy(&name[..name_len as usize]),
-                    kind,
-                    data[..data_len as usize].to_vec(),
-                ));
-                index += 1;
-            }
-            let _ = RegCloseKey(key);
-        }
-        Ok(out)
-    }
-
-    fn text(data: &[u8]) -> String {
-        let units: Vec<u16> = data
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|c| u16::from_le_bytes(*c))
-            .collect();
-        String::from_utf16_lossy(&units)
-            .trim_end_matches('\0')
-            .to_string()
     }
 
     /// Task Manager's on/off switches. An odd first byte means turned off; no entry means on.

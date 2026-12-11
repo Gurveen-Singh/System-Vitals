@@ -1,6 +1,7 @@
 //! Deterministic diagnostic engine: rules over a window of samples, then scoring.
 //! Rules never act on a single snapshot: each requires a sustained fraction of the window.
 use crate::baseline::Baseline;
+use crate::devenv::{self, DevReport};
 use crate::drives::Drive;
 use crate::health::{self, WindowsHealth};
 use crate::model::*;
@@ -40,6 +41,10 @@ pub struct Thresholds {
     pub app_crashes_many: usize,
     /// Reclaimable space worth reporting, in GB.
     pub reclaimable_gb: f64,
+    /// Development servers running at once.
+    pub dev_servers_many: usize,
+    /// Size at which a WSL or Docker virtual disk is reported, in GB.
+    pub virtual_disk_large_gb: f64,
 }
 
 impl Default for Thresholds {
@@ -64,6 +69,8 @@ impl Default for Thresholds {
             startup_items_many: 8,
             app_crashes_many: 3,
             reclaimable_gb: 5.0,
+            dev_servers_many: 3,
+            virtual_disk_large_gb: 30.0,
         }
     }
 }
@@ -591,6 +598,7 @@ pub struct Context<'a> {
     pub windows_health: Option<&'a WindowsHealth>,
     pub drives: Option<&'a [Drive]>,
     pub storage: Option<&'a StorageReport>,
+    pub dev: Option<&'a DevReport>,
 }
 
 /// Everything: sample rules, baseline comparison, and startup and stability findings.
@@ -614,6 +622,10 @@ pub fn analyze_all(w: &[Sample], t: &Thresholds, ctx: &Context) -> HealthReport 
     if let Some(h) = ctx.windows_health {
         findings.extend(health::findings(h, t));
         extra.extend([Category::Stability, Category::Drivers]);
+    }
+    if let Some(d) = ctx.dev {
+        findings.extend(devenv::findings(d, t));
+        extra.push(Category::Background);
     }
     findings.sort_by(|a, b| {
         b.severity
