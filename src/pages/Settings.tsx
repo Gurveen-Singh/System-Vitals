@@ -80,6 +80,11 @@ function Form({ view }: { view: SettingsView }) {
       {(problem || save.isError) && <p role="alert" className="text-sm text-red-400">{problem ?? String(save.error)}</p>}
       {save.isSuccess && <p role="status" className="text-sm text-emerald-400">Saved. Changes apply without a restart.</p>}
 
+      <p className="text-xs text-slate-500">
+        Log file: {view.logFile ?? "not available"}. It stays on this computer, holds at most about 4 MB, and records
+        only events, durations and counts: no file names, user names or event text.
+      </p>
+
       <div className="flex gap-3">
         <button
           type="submit"

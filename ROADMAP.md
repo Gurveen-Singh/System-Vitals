@@ -1,6 +1,6 @@
 # Roadmap and progress log
 
-## Done (verified: 81 Rust tests, 23 frontend tests, opt-in live CPU load test, clippy -D warnings, tsc, vite build)
+## Done (verified: 87 Rust tests, 25 frontend tests, opt-in live CPU load test, clippy -D warnings, tsc, vite build)
 - Phase 1: Tauri/React foundation, shared model, real collectors (sysinfo + PDH), dashboard.
 - Phase 2 (partial): 5 s sampler, ring buffer, SQLite persistence with retention, read-only process explorer.
 - Process explorer: parent/child tree, signatures, service mapping, classification with reasons.
@@ -10,6 +10,8 @@
   failures, disk and hardware errors, failed updates, pending restart (Diagnostic Center).
 - Phase 4 (partial): Storage page and drive types: on-demand scan with categories, safety levels and a
   deletion preview (nothing deleted); hard-disk and reclaimable-space rules (docs/storage.md).
+- Local log file (JSON lines, rotated, no personal data) with collection timings, window transitions, storage
+  scans, slow-sample and slow-analysis warnings, and panics.
 - Idle targets met in docs/benchmarks.md (0.22% CPU, 122 MB private with Dashboard maximized).
 - Phase 3 (partial): rule engine including WSL memory, single-program CPU and
   historical baselines (docs/rules.md), confidence, health score, diagnostics page.
@@ -34,7 +36,9 @@
   WebView cost (docs/benchmarks.md, 2026-12-11).
 - Two unexplained high minimized CPU readings (1.37 %, 0.41 %); not reproduced by stress testing or five later
   runs. Minimize detection is now self-correcting. Watch benchmark results for a recurrence.
-- No logging sink: `log::warn!` output is discarded, so rare problems leave no trace. Add a log file.
+- First analysis after launch takes about 5.5 s (log: startup report 4.1 s, mostly signature checks, then event
+  logs 1.5 s, one after the other); Diagnostic Center waits that long. Collect both in the background at launch,
+  in parallel.
 - Benchmarks still missing: Process Explorer open, battery, startup time, multi-hour runs.
 
 ## Known limitations

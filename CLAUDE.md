@@ -27,6 +27,7 @@ Default mode is **Analyze Only**: this codebase currently contains no code that 
 - `signature.rs` (Authenticode + catalog, offline, cached), `ownership.rs` (services, windows), `classify.rs` (see docs/process-classification.md).
 - `src/processTree.ts` — parent/child tree; guards against reused parent PIDs.
 - `settings.rs` — validated JSON settings (`settings.json` in app data); an invalid file is never overwritten silently.
+- `logging.rs` — JSON-lines log file in the app's local log folder (`%LOCALAPPDATA%\dev.systemvitals.app\logs`), 1 MB x 4 files, panic hook.
 - `store.rs` — SQLite (JSON payload per sample, retention from settings, default 7 days). `lib.rs` — state, sampler thread (interval from settings, default 5 s), Tauri commands.
 
 ## Rules to preserve
@@ -46,6 +47,8 @@ Default mode is **Analyze Only**: this codebase currently contains no code that 
 - The sampler thread alone owns its `Collector`; UI queries use `ProcessMonitor`, so they cannot skew samples.
 - Storage code measures only; nothing may delete files until the remediation framework exists. Personal files,
   virtual disks and system files are `Safety::Never`.
+- Log messages carry counts, durations and states only: never file paths, user or machine names, window titles
+  or event text. This app logs Info and above; other crates Warn and above.
 - No arbitrary shell execution; future fixes must be typed, allowlisted handlers (see ROADMAP.md).
 
 ## Known limitations

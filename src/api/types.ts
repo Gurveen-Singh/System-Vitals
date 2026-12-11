@@ -139,6 +139,7 @@ export interface SettingsView {
   settings: Settings;
   defaults: Settings;
   warning: string | null;
+  logFile: string | null;
 }
 
 export type StartupSource =

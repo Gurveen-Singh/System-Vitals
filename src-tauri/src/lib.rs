@@ -6,6 +6,7 @@ pub mod engine;
 pub mod eventlog;
 pub mod health;
 pub mod health_collect;
+pub mod logging;
 pub mod model;
 pub mod ownership;
 pub mod process_rules;
@@ -41,6 +42,9 @@ const MAINTENANCE_INTERVAL: Duration = Duration::from_secs(3600);
 /// Newer history is left out of the baseline, so a current problem is not "normal".
 const BASELINE_EXCLUDE_MS: i64 = 3600 * 1000;
 /// Startup items, sign-in history and event logs change rarely; reuse reports this long.
+/// Durations worth a warning in the log.
+const SLOW_ANALYSIS: Duration = Duration::from_secs(1);
+const SLOW_SAMPLE: Duration = Duration::from_secs(2);
 const STARTUP_MAX_AGE: Duration = Duration::from_secs(600);
 
 struct AppState {
@@ -63,6 +67,7 @@ struct AppState {
     settings_path: PathBuf,
     /// Set when a saved settings file could not be used.
     settings_warning: Mutex<Option<String>>,
+    log_file: Option<PathBuf>,
 }
 
 #[derive(serde::Serialize)]
@@ -71,17 +76,37 @@ struct SettingsView {
     settings: Settings,
     defaults: Settings,
     warning: Option<String>,
+    log_file: Option<String>,
 }
 
 impl AppState {
     fn startup_report(&self, max_age: Duration) -> StartupReport {
         cached(&self.startup, max_age, || {
-            startup_collect::collect(&self.signatures)
+            let started = Instant::now();
+            let r = startup_collect::collect(&self.signatures);
+            log::info!(
+                "startup report: {} items, {} sign-ins, {} unreadable sources, {} ms",
+                r.items.len(),
+                r.sign_ins.len(),
+                r.problems.len(),
+                started.elapsed().as_millis()
+            );
+            r
         })
     }
 
     fn windows_health(&self, max_age: Duration) -> WindowsHealth {
-        cached(&self.windows_health, max_age, health_collect::collect)
+        cached(&self.windows_health, max_age, || {
+            let started = Instant::now();
+            let h = health_collect::collect();
+            log::info!(
+                "event log report: {} events, {} unreadable sources, {} ms",
+                h.events.len(),
+                h.problems.len(),
+                started.elapsed().as_millis()
+            );
+            h
+        })
     }
 
     fn settings(&self) -> Settings {
@@ -111,10 +136,11 @@ fn sync_window_state<R: Runtime>(
     let Ok(minimized) = minimized else {
         return;
     };
-    if window_state_changed(&state.window_shown, !minimized)
-        && let Err(e) = emitter.emit("window-shown", !minimized)
-    {
-        log::warn!("could not report window state: {e}");
+    if window_state_changed(&state.window_shown, !minimized) {
+        log::info!("window {}", if minimized { "minimized" } else { "shown" });
+        if let Err(e) = emitter.emit("window-shown", !minimized) {
+            log::warn!("could not report window state: {e}");
+        }
     }
 }
 
@@ -225,10 +251,18 @@ fn start_storage_scan(state: tauri::State<'_, Shared>) -> Result<(), String> {
         .name("storage-scan".into())
         .spawn(move || {
             storage_scan::background_priority();
+            log::info!("storage scan started");
             let report = storage_scan::scan(
                 &storage_scan::default_places(),
                 &state.storage.progress,
                 STORAGE_SCAN_BUDGET,
+            );
+            log::info!(
+                "storage scan finished: {} files, {} unreadable folders, complete={}, {} ms",
+                report.files_scanned,
+                report.unreadable_folders,
+                report.complete,
+                report.finished_ms - report.started_ms
             );
             if let Ok(mut last) = state.storage.last.lock() {
                 *last = Some(report);
@@ -244,6 +278,7 @@ fn start_storage_scan(state: tauri::State<'_, Shared>) -> Result<(), String> {
 
 #[tauri::command]
 fn cancel_storage_scan(state: tauri::State<'_, Shared>) {
+    log::info!("storage scan cancel requested");
     state.storage.progress.cancel.store(true, Ordering::Relaxed);
 }
 
@@ -266,6 +301,7 @@ fn storage_status(state: tauri::State<'_, Shared>) -> Result<StorageStatus, Stri
 
 #[tauri::command(async)]
 fn analyze_now(state: tauri::State<'_, Shared>) -> Result<HealthReport, String> {
+    let started = Instant::now();
     let window: Vec<Sample> = state
         .ring
         .lock()
@@ -283,7 +319,7 @@ fn analyze_now(state: tauri::State<'_, Shared>) -> Result<HealthReport, String> 
         .lock()
         .map_err(|e| e.to_string())?
         .clone();
-    Ok(engine::analyze_all(
+    let report = engine::analyze_all(
         &window,
         &state.settings().thresholds,
         &engine::Context {
@@ -293,7 +329,11 @@ fn analyze_now(state: tauri::State<'_, Shared>) -> Result<HealthReport, String> 
             drives: Some(&drives),
             storage: storage.as_ref(),
         },
-    ))
+    );
+    if started.elapsed() > SLOW_ANALYSIS {
+        log::warn!("analysis took {} ms", started.elapsed().as_millis());
+    }
+    Ok(report)
 }
 
 #[tauri::command]
@@ -301,6 +341,10 @@ fn get_settings(state: tauri::State<'_, Shared>) -> Result<SettingsView, String>
     Ok(SettingsView {
         settings: state.settings(),
         defaults: Settings::default(),
+        log_file: state
+            .log_file
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned()),
         warning: state
             .settings_warning
             .lock()
@@ -342,11 +386,20 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            let log_file = app
+                .path()
+                .app_log_dir()
+                .ok()
+                .and_then(|d| logging::init(&d).ok());
+            log::info!("System Vitals {} started", env!("CARGO_PKG_VERSION"));
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             let store = store::Store::open(&dir.join("vitals.db")).ok();
             let settings_path = dir.join("settings.json");
             let (settings, warning) = Settings::load(&settings_path);
+            if warning.is_some() {
+                log::warn!("saved settings could not be used; defaults in effect");
+            }
             let mut earlier = Vec::new();
             if let Some(s) = &store {
                 prune(s, settings.retention_days);
@@ -367,6 +420,7 @@ pub fn run() {
                 settings: RwLock::new(settings),
                 settings_path,
                 settings_warning: Mutex::new(warning),
+                log_file,
             });
             app.manage(state.clone());
             std::thread::Builder::new().name("sampler".into()).spawn({
@@ -421,6 +475,11 @@ fn rebuild_baseline(state: &AppState) {
         }
     }
     let built = Arc::new(builder.finish());
+    log::info!(
+        "baseline rebuilt from {} saved samples (usable: {})",
+        built.samples,
+        built.cpu.is_some()
+    );
     if let Ok(mut current) = state.baseline.write() {
         *current = built;
     }
@@ -438,7 +497,11 @@ fn sampler<R: Runtime>(state: Shared, app: tauri::AppHandle<R>) {
         if let Some(window) = app.get_webview_window("main") {
             sync_window_state(window.is_minimized(), &app, &state);
         }
+        let sampling = Instant::now();
         let s = collector.sample(TOP_N);
+        if sampling.elapsed() > SLOW_SAMPLE {
+            log::warn!("sample took {} ms", sampling.elapsed().as_millis());
+        }
         if let Ok(mut ring) = state.ring.lock() {
             if ring.len() == RING_CAPACITY {
                 ring.pop_front();

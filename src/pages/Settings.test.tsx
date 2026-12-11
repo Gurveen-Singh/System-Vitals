@@ -21,7 +21,7 @@ const fixture: SettingsData = {
 const save = vi.fn<(s: SettingsData) => Promise<void>>();
 vi.mock("../api/client", () => ({
   api: {
-    settings: async () => ({ settings: fixture, defaults: fixture, warning: null }),
+    settings: async () => ({ settings: fixture, defaults: fixture, warning: null, logFile: "C:\\logs\\system-vitals.log" }),
     saveSettings: (s: SettingsData) => save(s),
   },
 }));
