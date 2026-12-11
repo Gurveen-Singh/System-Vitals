@@ -27,6 +27,11 @@ export default function Diagnostics() {
 
       {r && (
         <>
+          {r.checksPending && (
+            <p role="status" className="text-sm text-slate-300">
+              Startup and Windows event-log checks are still running; their findings will appear shortly.
+            </p>
+          )}
           <p className="text-xs text-slate-500">
             {r.baselineSamples > 0
               ? `Also compared with ${r.baselineSamples} saved samples of this computer's usual behaviour.`

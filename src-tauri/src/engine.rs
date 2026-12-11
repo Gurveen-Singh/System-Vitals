@@ -546,6 +546,7 @@ pub fn score(
         // startup data alone.
         overall: (enough && den > 0.0).then(|| (num / den + worst) / 2.0),
         baseline_samples: 0,
+        checks_pending: false,
         categories,
         findings,
         samples_analyzed: w.len(),

@@ -126,6 +126,30 @@ instead of assuming "shown". Release build, after the change:
 
 Whether the earlier spikes can still happen is not known, because they were never reproduced.
 
+## First analysis and window state at launch (2026-12-11)
+
+**First analysis.** The log showed the first analysis taking 5.5 s: the startup report (4.1 s) and event-log report
+(1.5 s) were collected one after the other inside it. Now both start at launch, in parallel, on background
+threads; analysis uses whichever reports are ready, marks `checksPending` otherwise, and refreshes old ones in the
+background. Measured on a release build: Diagnostic Center opened 3.8 s after launch showed its first result
+0.5 s later (was about 5.5 s), with a "checks still running" notice that cleared once both reports were in. Each
+report was collected once.
+
+**Window state at launch.** While checking that, a real bug appeared: in 4 of about 9 launches of one build, the page
+stayed paused for the whole observation (15-20 s) although Windows reported the window as shown every second; the
+log had a single "window minimized" and no correction. The cause was not found: a build with extra diagnostics
+showed 0 of 22, so the failure is timing-sensitive. Tauri's cross-thread state query returns an error when the
+window is not yet registered, which the code then ignored silently; that is one possible path, not a proven one.
+
+Changes, so that a wrong "minimized" cannot persist whatever its cause:
+- an unreadable state counts as "shown" (a wrong "shown" costs polling; a wrong "minimized" freezes the display),
+  and the first read error is logged;
+- any click, key, pointer press or focus resumes a paused page at once and asks the backend to read again;
+- the page reads the state at load through the same check.
+
+Final release build: 0 wrong states in 16 launches; benchmark 0.28 % CPU shown, 0.05 % minimized; 140 MB peak
+private memory shown.
+
 ## What changed between the runs
 - Polling stops while minimized. WebView2 kept `document.visibilityState` at "visible", so the backend now reports
   minimize and restore. Probe: 25 calls in 32 s before, none after.

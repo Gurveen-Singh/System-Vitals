@@ -1,6 +1,6 @@
 # Roadmap and progress log
 
-## Done (verified: 87 Rust tests, 25 frontend tests, opt-in live CPU load test, clippy -D warnings, tsc, vite build)
+## Done (verified: 90 Rust tests, 26 frontend tests, opt-in live CPU load test, clippy -D warnings, tsc, vite build)
 - Phase 1: Tauri/React foundation, shared model, real collectors (sysinfo + PDH), dashboard.
 - Phase 2 (partial): 5 s sampler, ring buffer, SQLite persistence with retention, read-only process explorer.
 - Process explorer: parent/child tree, signatures, service mapping, classification with reasons.
@@ -34,11 +34,14 @@
 - More component tests, end-to-end tests.
 - Dashboard chart redraws about 180 points every 10 s; refetching history less often would cut the remaining
   WebView cost (docs/benchmarks.md, 2026-12-11).
+- Window state at launch: page stuck paused while shown, 4 of about 9 launches of one build, cause unknown;
+  0 of 38 launches since (22 with diagnostics only, 16 with the fail-safe changes). Fail-safes now guarantee
+  recovery on user input; watch the log for "window minimized" right after start.
+- Test process crashed twice with an access violation (0xC0000005) in about 25 runs, then 0 in 60. A documented
+  API misuse (DeviceIoControl without a returned-bytes pointer, drives.rs) was found and fixed; not confirmed as
+  the cause.
 - Two unexplained high minimized CPU readings (1.37 %, 0.41 %); not reproduced by stress testing or five later
   runs. Minimize detection is now self-correcting. Watch benchmark results for a recurrence.
-- First analysis after launch takes about 5.5 s (log: startup report 4.1 s, mostly signature checks, then event
-  logs 1.5 s, one after the other); Diagnostic Center waits that long. Collect both in the background at launch,
-  in parallel.
 - Benchmarks still missing: Process Explorer open, battery, startup time, multi-hour runs.
 
 ## Known limitations

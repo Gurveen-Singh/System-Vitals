@@ -78,6 +78,7 @@ export interface HealthReport {
   samplesAnalyzed: number;
   windowSecs: number;
   baselineSamples: number;
+  checksPending: boolean;
 }
 
 export type SignatureStatus =

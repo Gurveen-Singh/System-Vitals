@@ -138,6 +138,8 @@ fn physical(mount: &str) -> Option<Physical> {
     unsafe {
         let volume = open(&format!(r"\\.\{letter}"))?;
         let mut extents = [0u64; 16];
+        // Without an OVERLAPPED structure the returned-bytes pointer is required.
+        let mut returned = 0u32;
         let ok = DeviceIoControl(
             volume,
             IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS,
@@ -145,10 +147,11 @@ fn physical(mount: &str) -> Option<Physical> {
             0,
             Some(extents.as_mut_ptr().cast()),
             (extents.len() * 8) as u32,
-            None,
+            Some(&mut returned),
             None,
         )
-        .is_ok();
+        .is_ok()
+            && returned as usize >= size_of::<VOLUME_DISK_EXTENTS>();
         let _ = CloseHandle(volume);
         let ext = &*extents.as_ptr().cast::<VOLUME_DISK_EXTENTS>();
         // Volumes spanning several disks are not described by one disk.

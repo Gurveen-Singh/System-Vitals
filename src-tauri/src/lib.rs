@@ -10,6 +10,7 @@ pub mod logging;
 pub mod model;
 pub mod ownership;
 pub mod process_rules;
+pub mod report_cache;
 pub mod settings;
 pub mod signature;
 pub mod startup;
@@ -22,6 +23,7 @@ use baseline::Baseline;
 use collector::{Collector, ProcessInfo, ProcessMonitor};
 use health::WindowsHealth;
 use model::{HealthReport, HistoryPoint, Sample};
+use report_cache::ReportCache;
 use settings::{RING_CAPACITY, Settings};
 use signature::SignatureCache;
 use startup::StartupReport;
@@ -45,17 +47,19 @@ const BASELINE_EXCLUDE_MS: i64 = 3600 * 1000;
 /// Durations worth a warning in the log.
 const SLOW_ANALYSIS: Duration = Duration::from_secs(1);
 const SLOW_SAMPLE: Duration = Duration::from_secs(2);
-const STARTUP_MAX_AGE: Duration = Duration::from_secs(600);
+const REPORT_MAX_AGE: Duration = Duration::from_secs(600);
 
 struct AppState {
     /// Whether the window is shown (not minimized), as last reported to the page.
     window_shown: AtomicBool,
+    /// A failed window-state read has been logged (logged once to keep the log small).
+    window_read_failed: AtomicBool,
     processes: Mutex<ProcessMonitor>,
     signatures: Arc<SignatureCache>,
     /// Latest startup report and when it was collected. Held while collecting, so
     /// concurrent requests wait for one collection instead of starting another.
-    startup: Mutex<Option<(Instant, StartupReport)>>,
-    windows_health: Mutex<Option<(Instant, WindowsHealth)>>,
+    startup: ReportCache<StartupReport>,
+    windows_health: ReportCache<WindowsHealth>,
     storage: StorageJob,
     /// Samples saved by earlier runs. Shown in history charts, never diagnosed.
     earlier: Vec<Sample>,
@@ -80,8 +84,8 @@ struct SettingsView {
 }
 
 impl AppState {
-    fn startup_report(&self, max_age: Duration) -> StartupReport {
-        cached(&self.startup, max_age, || {
+    fn collect_startup(&self) -> StartupReport {
+        {
             let started = Instant::now();
             let r = startup_collect::collect(&self.signatures);
             log::info!(
@@ -92,11 +96,11 @@ impl AppState {
                 started.elapsed().as_millis()
             );
             r
-        })
+        }
     }
 
-    fn windows_health(&self, max_age: Duration) -> WindowsHealth {
-        cached(&self.windows_health, max_age, || {
+    fn collect_windows_health(&self) -> WindowsHealth {
+        {
             let started = Instant::now();
             let h = health_collect::collect();
             log::info!(
@@ -106,7 +110,7 @@ impl AppState {
                 started.elapsed().as_millis()
             );
             h
-        })
+        }
     }
 
     fn settings(&self) -> Settings {
@@ -125,28 +129,45 @@ fn window_state_changed(last: &AtomicBool, shown: bool) -> bool {
     last.swap(shown, Ordering::SeqCst) != shown
 }
 
+/// Whether the window counts as shown. An unreadable state (possible while the window is
+/// being created) counts as shown: a wrong "shown" costs some polling, a wrong "minimized"
+/// freezes the display.
+fn shown_from(minimized: &tauri::Result<bool>) -> bool {
+    !matches!(minimized, Ok(true))
+}
+
 /// Reads the real window state from Windows and tells the page when it has changed.
-/// Called on every window event and on every sampler tick, so one missed event cannot
-/// leave the page polling while minimized (or paused while shown).
+/// Called on every window event, every sampler tick and on request from the page, so one
+/// missed or wrong reading cannot persist.
 fn sync_window_state<R: Runtime>(
     minimized: tauri::Result<bool>,
     emitter: &impl Emitter<R>,
     state: &AppState,
-) {
-    let Ok(minimized) = minimized else {
-        return;
-    };
-    if window_state_changed(&state.window_shown, !minimized) {
-        log::info!("window {}", if minimized { "minimized" } else { "shown" });
-        if let Err(e) = emitter.emit("window-shown", !minimized) {
+    source: &str,
+) -> bool {
+    if let Err(e) = &minimized
+        && !state.window_read_failed.swap(true, Ordering::SeqCst)
+    {
+        log::warn!("window state not readable ({source}), treating as shown: {e}");
+    }
+    let shown = shown_from(&minimized);
+    let minimized = !shown;
+    if window_state_changed(&state.window_shown, shown) {
+        log::info!(
+            "window {} ({source})",
+            if minimized { "minimized" } else { "shown" }
+        );
+        if let Err(e) = emitter.emit("window-shown", shown) {
             log::warn!("could not report window state: {e}");
         }
     }
+    shown
 }
 
+/// Re-reads the window state now; the page calls this at load and on user input.
 #[tauri::command]
-fn window_shown(state: tauri::State<'_, Shared>) -> bool {
-    state.window_shown.load(Ordering::SeqCst)
+fn sync_window(window: tauri::Window, state: tauri::State<'_, Shared>) -> bool {
+    sync_window_state(window.is_minimized(), &window, &state, "page request")
 }
 
 /// The storage scan runs on its own thread, one at a time, and keeps the latest result.
@@ -171,22 +192,40 @@ struct StorageStatus {
     last: Option<StorageReport>,
 }
 
-/// Returns the stored value if younger than `max_age`, otherwise makes a new one. The lock
-/// is held while making it, so concurrent requests share one collection.
-fn cached<T: Clone>(
-    slot: &Mutex<Option<(Instant, T)>>,
-    max_age: Duration,
-    make: impl FnOnce() -> T,
-) -> T {
-    let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((at, value)) = slot.as_ref()
-        && at.elapsed() < max_age
-    {
-        return value.clone();
+/// Collects one report and stores it.
+type Collect = fn(&AppState);
+
+/// Refreshes the startup and event-log reports that are missing or older than
+/// `REPORT_MAX_AGE`, in parallel, on background threads. Nothing waits for it.
+fn refresh_reports_in_background(state: &Shared) {
+    let jobs: [(&str, bool, Collect); 2] = [
+        (
+            "startup-report",
+            state.startup.needs_refresh(REPORT_MAX_AGE),
+            |s| {
+                s.startup.refresh(|| s.collect_startup());
+            },
+        ),
+        (
+            "event-log-report",
+            state.windows_health.needs_refresh(REPORT_MAX_AGE),
+            |s| {
+                s.windows_health.refresh(|| s.collect_windows_health());
+            },
+        ),
+    ];
+    for (name, needed, job) in jobs {
+        if !needed {
+            continue;
+        }
+        let state = Arc::clone(state);
+        if let Err(e) = std::thread::Builder::new()
+            .name(name.into())
+            .spawn(move || job(&state))
+        {
+            log::warn!("could not start {name} collection: {e}");
+        }
     }
-    let value = make();
-    *slot = Some((Instant::now(), value.clone()));
-    value
 }
 
 #[tauri::command]
@@ -220,20 +259,26 @@ fn last_n(earlier: &[Sample], live: &VecDeque<Sample>, limit: usize) -> Vec<Hist
 
 #[tauri::command(async)]
 fn startup_report(state: tauri::State<'_, Shared>, refresh: bool) -> StartupReport {
-    state.startup_report(if refresh {
-        Duration::ZERO
-    } else {
-        STARTUP_MAX_AGE
-    })
+    if refresh {
+        return state.startup.collect_now(|| state.collect_startup());
+    }
+    let report = state.startup.get_or_collect(|| state.collect_startup());
+    refresh_reports_in_background(&state);
+    report
 }
 
 #[tauri::command(async)]
 fn windows_health(state: tauri::State<'_, Shared>, refresh: bool) -> WindowsHealth {
-    state.windows_health(if refresh {
-        Duration::ZERO
-    } else {
-        STARTUP_MAX_AGE
-    })
+    if refresh {
+        return state
+            .windows_health
+            .collect_now(|| state.collect_windows_health());
+    }
+    let report = state
+        .windows_health
+        .get_or_collect(|| state.collect_windows_health());
+    refresh_reports_in_background(&state);
+    report
 }
 
 #[tauri::command]
@@ -310,8 +355,10 @@ fn analyze_now(state: tauri::State<'_, Shared>) -> Result<HealthReport, String> 
         .cloned()
         .collect();
     let baseline = state.baseline.read().map_err(|e| e.to_string())?.clone();
-    let startup = state.startup_report(STARTUP_MAX_AGE);
-    let health = state.windows_health(STARTUP_MAX_AGE);
+    // Never wait for slow reports: use what is ready, refresh the rest in the background.
+    let startup = state.startup.peek();
+    let health = state.windows_health.peek();
+    refresh_reports_in_background(&state);
     let drives = drives::list();
     let storage = state
         .storage
@@ -324,12 +371,14 @@ fn analyze_now(state: tauri::State<'_, Shared>) -> Result<HealthReport, String> 
         &state.settings().thresholds,
         &engine::Context {
             baseline: Some(&baseline),
-            startup: Some(&startup),
-            windows_health: Some(&health),
+            startup: startup.as_ref(),
+            windows_health: health.as_ref(),
             drives: Some(&drives),
             storage: storage.as_ref(),
         },
     );
+    let mut report = report;
+    report.checks_pending = startup.is_none() || health.is_none();
     if started.elapsed() > SLOW_ANALYSIS {
         log::warn!("analysis took {} ms", started.elapsed().as_millis());
     }
@@ -382,7 +431,7 @@ pub fn run() {
                 return;
             }
             if let Some(state) = window.try_state::<Shared>() {
-                sync_window_state(window.is_minimized(), window, &state);
+                sync_window_state(window.is_minimized(), window, &state, "window event");
             }
         })
         .setup(|app| {
@@ -408,10 +457,11 @@ pub fn run() {
             let signatures = Arc::new(SignatureCache::new());
             let state: Shared = Arc::new(AppState {
                 window_shown: AtomicBool::new(true),
+                window_read_failed: AtomicBool::new(false),
                 processes: Mutex::new(ProcessMonitor::with_signatures(signatures.clone())),
                 signatures,
-                startup: Mutex::default(),
-                windows_health: Mutex::default(),
+                startup: ReportCache::default(),
+                windows_health: ReportCache::default(),
                 storage: StorageJob::default(),
                 earlier,
                 ring: Mutex::new(VecDeque::new()),
@@ -423,6 +473,8 @@ pub fn run() {
                 log_file,
             });
             app.manage(state.clone());
+            // Start the slow reports now, so they are usually ready by the first analysis.
+            refresh_reports_in_background(&state);
             std::thread::Builder::new().name("sampler".into()).spawn({
                 let handle = app.handle().clone();
                 move || sampler(state, handle)
@@ -433,7 +485,7 @@ pub fn run() {
             current_sample,
             history,
             analyze_now,
-            window_shown,
+            sync_window,
             startup_report,
             windows_health,
             start_storage_scan,
@@ -495,7 +547,7 @@ fn sampler<R: Runtime>(state: Shared, app: tauri::AppHandle<R>) {
     let mut maintained = Instant::now();
     loop {
         if let Some(window) = app.get_webview_window("main") {
-            sync_window_state(window.is_minimized(), &app, &state);
+            sync_window_state(window.is_minimized(), &app, &state, "sampler");
         }
         let sampling = Instant::now();
         let s = collector.sample(TOP_N);
@@ -554,6 +606,13 @@ mod tests {
             system_free_percent: u,
             top_procs: vec![],
         }
+    }
+
+    #[test]
+    fn an_unreadable_window_state_counts_as_shown() {
+        assert!(shown_from(&Ok(false)));
+        assert!(!shown_from(&Ok(true)));
+        assert!(shown_from(&Err(tauri::Error::FailedToReceiveMessage)));
     }
 
     #[test]

@@ -161,4 +161,6 @@ pub struct HealthReport {
     pub window_secs: i64,
     /// Saved samples behind the baseline comparison; 0 when there is none yet.
     pub baseline_samples: usize,
+    /// Startup or event-log checks are still being collected; their findings are missing.
+    pub checks_pending: bool,
 }

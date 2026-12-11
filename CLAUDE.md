@@ -27,6 +27,7 @@ Default mode is **Analyze Only**: this codebase currently contains no code that 
 - `signature.rs` (Authenticode + catalog, offline, cached), `ownership.rs` (services, windows), `classify.rs` (see docs/process-classification.md).
 - `src/processTree.ts` — parent/child tree; guards against reused parent PIDs.
 - `settings.rs` — validated JSON settings (`settings.json` in app data); an invalid file is never overwritten silently.
+- `report_cache.rs` — slow reports (startup, event logs): collected at launch in parallel, refreshed in the background after 10 min, never collected twice at once.
 - `logging.rs` — JSON-lines log file in the app's local log folder (`%LOCALAPPDATA%\dev.systemvitals.app\logs`), 1 MB x 4 files, panic hook.
 - `store.rs` — SQLite (JSON payload per sample, retention from settings, default 7 days). `lib.rs` — state, sampler thread (interval from settings, default 5 s), Tauri commands.
 
@@ -36,8 +37,11 @@ Default mode is **Analyze Only**: this codebase currently contains no code that 
 - Saturation rules judge only `engine::recent` (the analysis window); only memory growth uses the whole session.
 - Offer a setting only if some rule actually reads it.
 - UI polling must go through React Query `refetchInterval`, which `src/visibility.ts` pauses while minimized; plain timers would keep running.
-  The window state comes from `sync_window_state` in lib.rs (every window event and sampler tick, changes only);
-  `scripts/minimize-stress.ps1` checks it against Windows.
+  The window state comes from `sync_window_state` in lib.rs (every window event, sampler tick and page request,
+  changes only). It errs toward "shown": unreadable state counts as shown, and user input resumes a paused page.
+  `scripts/minimize-stress.ps1` and `scripts/launch-state.ps1` check it against Windows.
+- Windows API out-parameters: never pass `None` for a pointer the API documents as required (e.g. DeviceIoControl's
+  bytes-returned without OVERLAPPED).
 - Chart callbacks (tick and tooltip formatters) run for every point on every redraw: keep them cheap, never
   construct `Intl` formatters or call `toLocale*String` inside them.
 - After changing UI data flow or sampling, rerun `scripts/benchmark.ps1 -Maximize` and update docs/benchmarks.md.
@@ -49,6 +53,7 @@ Default mode is **Analyze Only**: this codebase currently contains no code that 
   virtual disks and system files are `Safety::Never`.
 - Log messages carry counts, durations and states only: never file paths, user or machine names, window titles
   or event text. This app logs Info and above; other crates Warn and above.
+- `analyze_now` must never wait for a slow collection: it uses ready reports and sets `checks_pending` otherwise.
 - No arbitrary shell execution; future fixes must be typed, allowlisted handlers (see ROADMAP.md).
 
 ## Known limitations
