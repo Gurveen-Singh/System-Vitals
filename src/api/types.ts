@@ -133,6 +133,7 @@ export interface Thresholds {
 }
 
 export interface Settings {
+  mode: Mode;
   sampleIntervalSecs: number;
   retentionDays: number;
   thresholds: Thresholds;
@@ -275,4 +276,48 @@ export interface DevReport {
     memBytes: number; uptimeSecs: number; orphaned: boolean; command: string;
   }[];
   problems: string[];
+}
+
+export type Mode = "analyzeOnly" | "guided";
+
+export interface CleanupFile {
+  path: string;
+  bytes: number;
+  createdMs: number;
+  modifiedMs: number;
+}
+
+export interface CleanupPreview {
+  id: string;
+  handler: { id: string; title: string; changes: string; undoable: boolean; requiresAdmin: boolean };
+  expiresMs: number;
+  minAgeDays: number;
+  folder: string;
+  items: CleanupFile[];
+  totalBytes: number;
+  excluded: { tooNew: number; usedByPrograms: number; links: number; unreadable: number; overLimit: number };
+}
+
+export interface CleanupOperation {
+  id: number;
+  createdMs: number;
+  held: number;
+  heldBytes: number;
+  skipped: number;
+  restored: number;
+  deleted: number;
+  deletedBytes: number;
+}
+
+export type CleanupReason =
+  | "inUse" | "accessDenied" | "changed" | "missing" | "outsideFolder"
+  | "conflict" | "cancelled" | "interrupted" | "failed";
+
+export interface CleanupItem {
+  id: number;
+  operationId: number;
+  path: string;
+  bytes: number;
+  status: "pending" | "moved" | "skipped" | "restored" | "deleted";
+  reason: CleanupReason | null;
 }

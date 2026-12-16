@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import type { Drive, LocationStatus, Safety, StorageCategory, StorageKind, StorageReport } from "../api/types";
 import { fmtBytes } from "../components/Bits";
+import Cleanup from "../components/Cleanup";
 
 const KIND: Record<StorageKind, string> = {
   tempFiles: "Temporary files",
@@ -96,6 +97,7 @@ export default function Storage() {
           takes up to two minutes.
         </p>
       )}
+      <Cleanup />
       {s?.last && <Report r={s.last} />}
     </div>
   );
@@ -128,8 +130,8 @@ function Report({ r }: { r: StorageReport }) {
         <FileList items={r.largestFiles} />
       </section>
       <p className="text-xs text-slate-500">
-        Read-only: System Vitals does not delete anything yet. Removing files arrives with the remediation framework;
-        until then use the actions described for each category.
+        System Vitals changes nothing without your approval. Apart from old temporary files above, use the actions
+        described for each category.
       </p>
     </>
   );

@@ -48,7 +48,7 @@ impl StorageKind {
         use StorageKind::*;
         match self {
             TempFiles => {
-                "Temporary files older than 7 days are counted as removable; newer ones may be in use. Settings > System > Storage > Temporary files removes them."
+                "Temporary files created and changed more than 15 days ago are counted as removable. System Vitals can move those in your own temporary folder to a holding folder, with your approval."
             }
             RecycleBin => {
                 "Emptying the Recycle Bin permanently deletes what you put there. Check it first."
@@ -251,7 +251,7 @@ fn reclaim_fix(kind: StorageKind) -> Fix {
     match kind {
         TempFiles | CrashReports => fix(
             FixClass::Safe,
-            "Remove temporary files and error reports in Settings > System > Storage > Temporary files",
+            "Review old temporary files on the Storage page, or use Settings > System > Storage > Temporary files",
             "Nothing you need is removed when only these are selected",
             false,
             false,

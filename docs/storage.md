@@ -1,8 +1,8 @@
 # Storage analysis
 
 Implemented in `drives.rs` (drive types), `storage_scan.rs` (measuring) and `storage.rs` (categories and rules).
-Nothing is deleted: the Storage page shows what *would* be removed and how to remove it with Windows or the owning
-tool. Removal arrives with the remediation framework.
+The scan itself changes nothing: it shows what could be removed and how. The one fix the app can make, moving old
+temporary files to a holding folder with your approval, is described in [remediation.md](remediation.md).
 
 ## Drives
 Each volume is mapped to its physical disk (`IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS`), which is queried for seek
@@ -19,7 +19,7 @@ write access, which needs no administrator rights. Volumes spanning several disk
 
 | Category | Locations | Counted as removable | Safety |
 |---|---|---|---|
-| Temporary files | `%TEMP%`, `%SystemRoot%\Temp` | Files older than 7 days | Safe |
+| Temporary files | Your temp folder, `%SystemRoot%\Temp` | Created **and** modified over 15 days ago | Safe |
 | Crash dumps and error reports | `CrashDumps`, WER folders, `Minidump`, `MEMORY.DMP` | All | Safe |
 | Recycle Bin | All drives (Shell query) | All | Your decision |
 | Browser caches | `Cache`, `Code Cache`, `GPUCache` in Edge, Chrome and Brave profiles; Firefox `cache2` | All | Your decision |

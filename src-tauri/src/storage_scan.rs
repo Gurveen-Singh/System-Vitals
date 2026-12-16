@@ -1,5 +1,6 @@
 //! Measures disk use in the user profile and known Windows locations. Read-only: it lists
 //! and measures files, and never opens, changes or deletes them.
+use crate::remediation::{self, MIN_AGE_DAYS};
 use crate::storage::*;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
@@ -154,6 +155,13 @@ fn modified_ms(meta: &std::fs::Metadata) -> Option<i64> {
         .map(|d| d.as_millis() as i64)
 }
 
+/// The later of creation and modification. Unpacked installers keep old modification dates
+/// on new files, so modification alone would call them old.
+fn newest_ms(meta: &std::fs::Metadata) -> Option<i64> {
+    let created = remediation::files_time_ms(meta.created())?;
+    Some(created.max(modified_ms(meta)?))
+}
+
 #[cfg(windows)]
 fn attributes(meta: &std::fs::Metadata) -> u32 {
     std::os::windows::fs::MetadataExt::file_attributes(meta)
@@ -190,11 +198,12 @@ impl Walker<'_> {
         self.stopped
     }
 
-    fn count(&mut self, rule: Rule, path: &Path, bytes: u64, modified: Option<i64>) {
+    fn count(&mut self, rule: Rule, path: &Path, bytes: u64, meta: &std::fs::Metadata) {
+        let modified = modified_ms(meta);
         let removable = match rule.removable {
             Removable::All => true,
             Removable::OlderThanDays(days) => {
-                modified.is_some_and(|m| self.now_ms - m > days * DAY_MS)
+                newest_ms(meta).is_some_and(|m| self.now_ms - m > days * DAY_MS)
             }
             Removable::Nothing => false,
         };
@@ -221,7 +230,7 @@ impl Walker<'_> {
             Err(_) => Some(LocationStatus::NeedsAdministrator),
             Ok(meta) if meta.is_file() => {
                 let bytes = meta.len();
-                self.count(rule, path, bytes, modified_ms(&meta));
+                self.count(rule, path, bytes, &meta);
                 self.location(rule.kind, path, bytes, 1, LocationStatus::Measured);
                 None
             }
@@ -345,10 +354,10 @@ impl Walker<'_> {
                 self.progress.bytes.fetch_add(size, Ordering::Relaxed);
                 total += size;
                 match rule {
-                    Some(r) => self.count(r, &path, size, modified),
+                    Some(r) => self.count(r, &path, size, &meta),
                     None => {
                         if let Some(r) = self.matcher.file(&path) {
-                            self.count(r, &path, size, modified);
+                            self.count(r, &path, size, &meta);
                             self.location(r.kind, &path, size, 1, LocationStatus::Measured);
                         }
                     }
@@ -383,11 +392,10 @@ pub fn default_places() -> Places {
     let rule = |kind, removable| Rule { kind, removable };
     use Removable::*;
     use StorageKind::*;
-    let temp = std::env::var("TEMP")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| local.join("Temp"));
+    // The same folder a clean-up uses, not whatever TEMP points at.
+    let temp = remediation::known_temp_dir().unwrap_or_else(|_| local.join("Temp"));
     let mut inside = vec![
-        (temp, rule(TempFiles, OlderThanDays(7))),
+        (temp, rule(TempFiles, OlderThanDays(MIN_AGE_DAYS))),
         (local.join("CrashDumps"), rule(CrashReports, All)),
         (
             local.join(r"Microsoft\Windows\WER"),
@@ -416,7 +424,10 @@ pub fn default_places() -> Places {
         profile,
         inside,
         outside_first: vec![
-            (windows.join("Temp"), rule(TempFiles, OlderThanDays(7))),
+            (
+                windows.join("Temp"),
+                rule(TempFiles, OlderThanDays(MIN_AGE_DAYS)),
+            ),
             (data.join(r"Microsoft\Windows\WER"), rule(CrashReports, All)),
             (windows.join("Minidump"), rule(CrashReports, All)),
             (windows.join("MEMORY.DMP"), rule(CrashReports, All)),
@@ -535,6 +546,8 @@ pub fn scan(places: &Places, progress: &Progress, budget: Duration) -> StorageRe
 fn recycle_bin() -> Option<(u64, u64)> {
     use windows::Win32::UI::Shell::{SHQUERYRBINFO, SHQueryRecycleBinW};
     use windows::core::PCWSTR;
+    // The shell may load COM libraries here.
+    crate::com::keep_apartment_alive();
     let mut info = SHQUERYRBINFO {
         cbSize: size_of::<SHQUERYRBINFO>() as u32,
         ..Default::default()
@@ -679,23 +692,25 @@ mod tests {
 
     #[test]
     fn only_old_temporary_files_are_removable() {
+        use std::os::windows::fs::FileTimesExt;
         let t = Tree::new("temp");
         let old = t.file("Temp/old.tmp", 400);
         t.file("Temp/new.tmp", 600);
-        let ten_days = SystemTime::now() - Duration::from_secs(10 * 86_400);
-        std::fs::File::options()
-            .write(true)
-            .open(&old)
-            .unwrap()
-            .set_modified(ten_days)
-            .unwrap();
+        let unpacked = t.file("Temp/unpacked.tmp", 50); // new file with an old modified date
+        let long_ago = SystemTime::now() - Duration::from_secs(20 * 86_400);
+        let open = |p: &Path| std::fs::File::options().write(true).open(p).unwrap();
+        let both = std::fs::FileTimes::new()
+            .set_created(long_ago)
+            .set_modified(long_ago);
+        open(&old).set_times(both).unwrap();
+        open(&unpacked).set_modified(long_ago).unwrap();
         let places = Places {
             profile: t.0.clone(),
             inside: vec![(
                 t.0.join("Temp"),
                 Rule {
                     kind: StorageKind::TempFiles,
-                    removable: Removable::OlderThanDays(7),
+                    removable: Removable::OlderThanDays(MIN_AGE_DAYS),
                 },
             )],
             outside_first: vec![],
@@ -705,7 +720,7 @@ mod tests {
         let temp = category(&r, StorageKind::TempFiles);
         assert_eq!(
             (temp.bytes, temp.reclaimable_bytes, temp.reclaimable_files),
-            (1000, 400, 1)
+            (1050, 400, 1)
         );
         assert!(temp.preview[0].path.ends_with("old.tmp"));
     }

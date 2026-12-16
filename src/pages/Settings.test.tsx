@@ -7,6 +7,7 @@ import { fromDraft, toDraft } from "../settingsForm";
 import Settings from "./Settings";
 
 const fixture: SettingsData = {
+  mode: "analyzeOnly",
   sampleIntervalSecs: 5,
   retentionDays: 7,
   thresholds: {
@@ -60,6 +61,17 @@ describe("Settings page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
     expect(save.mock.calls[0][0].thresholds.cpuHighPercent).toBe(70);
+  });
+
+  it("saves the operating mode only when chosen and saved", async () => {
+    show();
+    const guided = await screen.findByRole("radio", { name: /Guided/ });
+    expect((screen.getByRole("radio", { name: /Analyze Only/ }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(guided);
+    expect(save).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(save.mock.calls[0][0].mode).toBe("guided");
   });
 
   it("requires confirmation before shortening history", async () => {

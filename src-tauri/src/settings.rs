@@ -6,9 +6,19 @@ use std::path::Path;
 /// Samples kept in memory for analysis; bounds the analysis window for a given interval.
 pub const RING_CAPACITY: usize = 720;
 
+/// Whether the app may change the system. Changes always need approval as well.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Mode {
+    #[default]
+    AnalyzeOnly,
+    Guided,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
+    pub mode: Mode,
     pub sample_interval_secs: u64,
     pub retention_days: u32,
     pub thresholds: Thresholds,
@@ -17,6 +27,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            mode: Mode::AnalyzeOnly,
             sample_interval_secs: 5,
             retention_days: 7,
             thresholds: Thresholds::default(),
@@ -214,6 +225,19 @@ mod tests {
         s.retention_days = 0;
         assert!(s.save(&path).is_err());
         assert_eq!(Settings::load(&path).0.retention_days, 7);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn analyze_only_is_the_default_even_for_old_settings_files() {
+        assert_eq!(Settings::default().mode, Mode::AnalyzeOnly);
+        let path = temp("mode");
+        std::fs::write(&path, r#"{"sampleIntervalSecs":5}"#).unwrap();
+        assert_eq!(Settings::load(&path).0.mode, Mode::AnalyzeOnly);
+        std::fs::write(&path, r#"{"mode":"automatic"}"#).unwrap();
+        let (s, warning) = Settings::load(&path);
+        assert_eq!(s.mode, Mode::AnalyzeOnly);
+        assert!(warning.is_some());
         let _ = std::fs::remove_file(&path);
     }
 

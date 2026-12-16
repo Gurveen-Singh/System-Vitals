@@ -15,6 +15,10 @@
 - Phase 4 (partial): Developer page: WSL distributions, virtual disks and memory limit; Docker state, containers
   and space via the engine API; development servers, build daemons, databases and left-behind processes;
   six rules (docs/developer.md).
+- Phase 5 (partial): clean-up of old temporary files with preview, approval, holding folder, restore, approved
+  deletion and a record (docs/remediation.md). Settings has Analyze Only / Guided.
+- Fixed the test-process crash: releasing COM unloaded `urlmon.dll` after a shortcut was read (3 of 30 runs of a
+  reproduction before, 0 of 60 after).
 - Idle targets met in docs/benchmarks.md (0.22% CPU, 122 MB private with Dashboard maximized).
 - Phase 3 (partial): rule engine including WSL memory, single-program CPU and
   historical baselines (docs/rules.md), confidence, health score, diagnostics page.
@@ -33,7 +37,9 @@
   Boot duration needs administrator rights.
 - Verify the blue screen, service, driver, disk and hardware event paths on a machine that has such events.
 - Startup impact per program (only current memory is shown).
-- Phase 5: remediation framework (typed handlers, dry-run, elevation, rollback, before/after verification).
+- Phase 5 remainder: more fixes (startup items, caches), administrator elevation, before/after performance
+  comparison.
+- First real clean-up on the owner's machine has not been run (it needs their approval).
 - Phase 6: optional AI assistant. Phase 7: installer, updater, security review.
 - More component tests, end-to-end tests.
 - Dashboard chart redraws about 180 points every 10 s; refetching history less often would cut the remaining
@@ -41,12 +47,6 @@
 - Window state at launch: page stuck paused while shown, 4 of about 9 launches of one build, cause unknown;
   0 of 38 launches since (22 with diagnostics only, 16 with the fail-safe changes). Fail-safes now guarantee
   recovery on user input; watch the log for "window minimized" right after start.
-- Rust test process crashed 4 times on 11 Dec (Windows records: 3 in `urlmon.dll_unloaded`, 1 in `ntdll.dll`,
-  all 0xC0000005), the last two with the same binary that then ran 240+ times without a crash. Trigger unknown and
-  apparently environmental; the app itself has no crash records. Needs a crash dump (Windows only saves them with
-  admin-set LocalDumps keys). `scripts/crash-count.ps1` counts real crashes separately from test failures.
-  Fixed along the way: DeviceIoControl called without its required returned-bytes pointer (drives.rs), and a
-  flaky Docker pipe test that read the request with a single read.
 - Two unexplained high minimized CPU readings (1.37 %, 0.41 %); not reproduced by stress testing or five later
   runs. Minimize detection is now self-correcting. Watch benchmark results for a recurrence.
 - Peak memory with the window shown: 133 MB after loading pages on demand (141 MB just before; 146 MB on 11 Dec)

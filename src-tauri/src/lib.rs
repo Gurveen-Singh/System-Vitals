@@ -1,6 +1,7 @@
 pub mod baseline;
 pub mod classify;
 pub mod collector;
+pub mod com;
 pub mod devenv;
 pub mod devenv_collect;
 pub mod docker;
@@ -13,6 +14,7 @@ pub mod logging;
 pub mod model;
 pub mod ownership;
 pub mod process_rules;
+pub mod remediation;
 pub mod report_cache;
 pub mod settings;
 pub mod signature;
@@ -28,6 +30,7 @@ use collector::{Collector, ProcessInfo, ProcessMonitor};
 use devenv::DevReport;
 use health::WindowsHealth;
 use model::{HealthReport, HistoryPoint, Sample};
+use remediation::{Engine, Operation, OperationItem, Preview};
 use report_cache::ReportCache;
 use settings::{RING_CAPACITY, Settings};
 use signature::SignatureCache;
@@ -80,6 +83,8 @@ struct AppState {
     /// Set when a saved settings file could not be used.
     settings_warning: Mutex<Option<String>>,
     log_file: Option<PathBuf>,
+    /// The clean-up engine, or why it could not be opened.
+    remediation: Result<Engine, String>,
 }
 
 #[derive(serde::Serialize)]
@@ -382,6 +387,93 @@ fn dev_report(state: tauri::State<'_, Shared>, refresh: bool) -> DevReport {
     report
 }
 
+/// The record and holding folder live in local app data: the same drive as the temp folder,
+/// so moving a file there is a rename.
+fn open_remediation(data_dir: tauri::Result<PathBuf>) -> Result<Engine, String> {
+    let dir = data_dir.map_err(|e| e.to_string())?;
+    Engine::open(&dir, remediation::known_temp_dir()?)
+}
+
+impl AppState {
+    fn engine(&self) -> Result<&Engine, String> {
+        self.remediation.as_ref().map_err(Clone::clone)
+    }
+}
+
+// Clean-up commands run off the UI thread. The interface never sends file paths: only the
+// ID of a list it was shown, or the number of a recorded clean-up.
+
+#[tauri::command(async)]
+fn preview_cleanup(state: tauri::State<'_, Shared>) -> Result<Preview, String> {
+    state
+        .engine()?
+        .preview(now_ms(), &remediation::running_executables())
+}
+
+#[tauri::command(async)]
+fn execute_cleanup(
+    state: tauri::State<'_, Shared>,
+    preview_id: String,
+) -> Result<Operation, String> {
+    let engine = state.engine()?;
+    engine.progress.cancel.store(false, Ordering::Relaxed);
+    engine.execute(&preview_id, now_ms(), state.settings().mode)
+}
+
+#[derive(serde::Serialize)]
+struct CleanupProgress {
+    done: usize,
+    total: usize,
+}
+
+#[tauri::command]
+fn cleanup_progress(state: tauri::State<'_, Shared>) -> Result<CleanupProgress, String> {
+    let p = &state.engine()?.progress;
+    Ok(CleanupProgress {
+        done: p.done.load(Ordering::Relaxed),
+        total: p.total.load(Ordering::Relaxed),
+    })
+}
+
+#[tauri::command]
+fn cancel_cleanup(state: tauri::State<'_, Shared>) -> Result<(), String> {
+    state
+        .engine()?
+        .progress
+        .cancel
+        .store(true, Ordering::Relaxed);
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn list_cleanups(state: tauri::State<'_, Shared>) -> Result<Vec<Operation>, String> {
+    state.engine()?.operations()
+}
+
+#[tauri::command(async)]
+fn cleanup_items(
+    state: tauri::State<'_, Shared>,
+    operation: i64,
+) -> Result<Vec<OperationItem>, String> {
+    state.engine()?.items(operation)
+}
+
+#[tauri::command(async)]
+fn restore_cleanup(state: tauri::State<'_, Shared>, operation: i64) -> Result<Operation, String> {
+    state.engine()?.restore(operation)
+}
+
+#[tauri::command(async)]
+fn delete_held_files(
+    state: tauri::State<'_, Shared>,
+    operation: i64,
+    approved_files: u64,
+) -> Result<Operation, String> {
+    state
+        .engine()?
+        .delete_held(operation, approved_files, state.settings().mode)
+}
+
 #[tauri::command(async)]
 fn analyze_now(state: tauri::State<'_, Shared>) -> Result<HealthReport, String> {
     let started = Instant::now();
@@ -475,6 +567,7 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            com::keep_apartment_alive();
             let log_file = app
                 .path()
                 .app_log_dir()
@@ -512,6 +605,7 @@ pub fn run() {
                 settings_path,
                 settings_warning: Mutex::new(warning),
                 log_file,
+                remediation: open_remediation(app.path().app_local_data_dir()),
             });
             app.manage(state.clone());
             // Start the slow reports now, so they are usually ready by the first analysis.
@@ -530,6 +624,14 @@ pub fn run() {
             startup_report,
             windows_health,
             dev_report,
+            preview_cleanup,
+            execute_cleanup,
+            cleanup_progress,
+            cancel_cleanup,
+            list_cleanups,
+            cleanup_items,
+            restore_cleanup,
+            delete_held_files,
             start_storage_scan,
             cancel_storage_scan,
             storage_status,

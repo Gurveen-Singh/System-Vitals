@@ -226,6 +226,8 @@ mod win {
 
     impl Com {
         pub fn init() -> Self {
+            // Must come first: uninitializing below must never tear the apartment down.
+            crate::com::keep_apartment_alive();
             // SAFETY: balanced by CoUninitialize in Drop when it succeeded.
             Self(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok())
         }
@@ -613,7 +615,7 @@ mod tests {
         use windows::Win32::System::Com::*;
         use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
         use windows::core::{HSTRING, Interface};
-        let _com = win::Com::init();
+        let com = win::Com::init();
         let root = std::env::var("SystemRoot").unwrap();
         let target = format!(r"{root}\System32\notepad.exe");
         let lnk = std::env::temp_dir().join(format!("sv-test-{}.lnk", std::process::id()));
@@ -634,6 +636,17 @@ mod tests {
         let (path, args) = got.unwrap();
         assert!(path.eq_ignore_ascii_case(&target), "{path} vs {target}");
         assert_eq!(args, "/x");
+
+        // Releasing COM must not unload the libraries it loaded: unloading urlmon while it
+        // was still in use crashed the process.
+        drop(com);
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetModuleHandleW(name: *const u16) -> *mut std::ffi::c_void;
+        }
+        let urlmon: Vec<u16> = "urlmon.dll".encode_utf16().chain(Some(0)).collect();
+        // SAFETY: a null-terminated name; the handle is only compared with null.
+        assert!(!unsafe { GetModuleHandleW(urlmon.as_ptr()) }.is_null());
     }
 
     /// Prints what this machine starts automatically.

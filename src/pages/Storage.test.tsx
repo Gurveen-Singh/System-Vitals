@@ -13,7 +13,7 @@ const cat = (over: Partial<StorageCategory> & Pick<StorageCategory, "kind" | "sa
 let status: StorageStatus;
 const start = vi.fn(async () => {});
 vi.mock("../api/client", () => ({
-  api: { storageStatus: async () => status, startStorageScan: () => start(), cancelStorageScan: async () => {} },
+  api: { settings: async () => ({ settings: { mode: "analyzeOnly" } }), storageStatus: async () => status, startStorageScan: () => start(), cancelStorageScan: async () => {} },
 }));
 afterEach(cleanup);
 

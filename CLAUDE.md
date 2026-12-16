@@ -1,7 +1,7 @@
 # System Vitals — development notes
 
 Windows performance diagnostics app: Tauri 2 + Rust backend, React 19 + TypeScript (strict) + Tailwind 4 frontend.
-Default mode is **Analyze Only**: this codebase currently contains no code that modifies the system.
+Default mode is **Analyze Only**. The only code that changes the system is `remediation/` (docs/remediation.md).
 
 ## Commands
 - `npm run tauri dev` — run the app (needs Rust + MSVC Build Tools + WebView2).
@@ -32,6 +32,8 @@ Default mode is **Analyze Only**: this codebase currently contains no code that 
 - `report_cache.rs` — slow reports (startup, event logs): collected at launch in parallel, refreshed in the background after 10 min, never collected twice at once.
 - `docker.rs` (read-only Engine API client over the named pipe, 5 s timeout), `devenv_collect.rs` (WSL registry, .wslconfig, virtual disks, dev processes, listening ports), `devenv.rs` (rules). See docs/developer.md.
 - `winreg.rs` — shared read-only registry helpers.
+- `remediation/` — `mod.rs` (engine and approval rules), `files.rs` (finding and moving, handle-based), `journal.rs`
+  (operations.db), `tests.rs` (safety tests). `com.rs` — COM apartment kept alive.
 - `logging.rs` — JSON-lines log file in the app's local log folder (`%LOCALAPPDATA%\dev.systemvitals.app\logs`), 1 MB x 4 files, panic hook.
 - `store.rs` — SQLite (JSON payload per sample, retention from settings, default 7 days). `lib.rs` — state, sampler thread (interval from settings, default 5 s), Tauri commands.
 
@@ -53,8 +55,13 @@ Default mode is **Analyze Only**: this codebase currently contains no code that 
 - Memory pressure uses available memory + paging, not "used %" (cache is reclaimable).
 - Same-named processes are aggregated before per-app analysis (Chrome, Code).
 - The sampler thread alone owns its `Collector`; UI queries use `ProcessMonitor`, so they cannot skew samples.
-- Storage code measures only; nothing may delete files until the remediation framework exists. Personal files,
-  virtual disks and system files are `Safety::Never`.
+- Storage code measures only. Personal files, virtual disks and system files are `Safety::Never`.
+- **Owner's requirement: nothing is moved or deleted without approval of that specific action.** No automatic
+  purge or unattended mode. Temporary files must be 15 days old by both creation and modification.
+- Every fix goes through `remediation/`: preview, approval, execute, record, undo. Check the mode in the backend.
+  Its tests use throwaway folders only; never run a clean-up on the real temp folder to test.
+- Anything that uses COM or shell APIs must call `com::keep_apartment_alive()` first: tearing the apartment
+  down unloaded `urlmon.dll` while in use and crashed the process.
 - Log messages carry counts, durations and states only: never file paths, user or machine names, window titles
   or event text. This app logs Info and above; other crates Warn and above.
 - `analyze_now` must never wait for a slow collection: it uses ready reports and sets `checks_pending` otherwise.
@@ -64,4 +71,4 @@ Default mode is **Analyze Only**: this codebase currently contains no code that 
 - CPU temperature is always `Unsupported` (no reliable unprivileged source yet).
 - "Pages Input/sec" is used as the hard-fault proxy; it also counts file-backed reads, so it can overstate paging.
 - Boot duration is not available without administrator rights; sign-in time is measured instead.
-- Docker data needs Docker Desktop running; remediation, AI assistant are not implemented yet.
+- Docker data needs Docker Desktop running. The AI assistant is not implemented yet.

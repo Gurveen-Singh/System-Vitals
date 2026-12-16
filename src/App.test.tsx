@@ -16,6 +16,7 @@ const PAGES: [string, string][] = [
   ["Startup", "Startup"],
   ["Storage", "Storage"],
   ["Developer", "Developer environment"],
+  ["Activity", "Activity"],
   ["Settings", "Settings"],
 ];
 

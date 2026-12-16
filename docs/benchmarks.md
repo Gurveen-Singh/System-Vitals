@@ -180,6 +180,17 @@ established. Only 43 KB of code moved out of the main bundle. The same "before" 
 2026-12-11 and 141 MB here, so the earlier reading of memory rising with each page added was at least partly
 run-to-run variation; adding pages was not shown to be the cause. Most memory belongs to WebView2's own processes.
 
+## After adding the temporary-file clean-up (2026-12-17)
+
+| Metric | Shown (Dashboard) | Minimized | Target |
+|---|---|---|---|
+| CPU, share of whole machine | 0.28 % | 0.04 % | < 1 % |
+| Private memory, median / max | 137 / 145 MB | 128 / 129 MB | < 150 MB |
+
+Shown, by process: renderer 46, GPU 41, browser 25, app 14, network 6, storage 3, crash handler 2 MB. Peak memory is
+5 MB under the target; the previous run peaked at 133 MB. One run, so it is not known how much is the change.
+Minimized memory was not trimmed this time (128 MB against 67-104 MB before).
+
 ## What changed between the runs
 - Polling stops while minimized. WebView2 kept `document.visibilityState` at "visible", so the backend now reports
   minimize and restore. Probe: 25 calls in 32 s before, none after.

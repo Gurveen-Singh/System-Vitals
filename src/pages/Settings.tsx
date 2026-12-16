@@ -19,6 +19,7 @@ function Form({ view }: { view: SettingsView }) {
   const client = useQueryClient();
   const [draft, setDraft] = useState<Draft>(() => toDraft(view.settings));
   const [confirmed, setConfirmed] = useState(false);
+  const [mode, setMode] = useState(view.settings.mode);
   const [problem, setProblem] = useState<string | null>(null);
 
   const save = useMutation({
@@ -42,11 +43,26 @@ function Form({ view }: { view: SettingsView }) {
     e.preventDefault();
     const result = fromDraft(draft, view.settings);
     if ("error" in result) setProblem(result.error);
-    else save.mutate(result.settings);
+    else save.mutate({ ...result.settings, mode });
   };
 
   return (
     <form onSubmit={submit} noValidate className="space-y-6">
+      <fieldset className="space-y-2 rounded-lg border border-slate-800 bg-slate-900 p-4">
+        <legend className="px-1 text-sm font-medium">Changes to this computer</legend>
+        {([
+          ["analyzeOnly", "Analyze Only", "Nothing on your system is changed."],
+          ["guided", "Guided", "Fixes can be made. Each one is shown first and needs your approval."],
+        ] as const).map(([value, label, help]) => (
+          <label key={value} className="flex items-start gap-2 text-sm">
+            <input type="radio" name="mode" checked={mode === value} onChange={() => { setMode(value); save.reset(); }} />
+            <span>
+              {label}
+              <span className="block text-xs text-slate-500">{help}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
       {view.warning && <p role="alert" className="rounded border border-yellow-800 p-3 text-sm text-yellow-200">{view.warning}</p>}
       {SECTIONS.map((section) => (
         <fieldset key={section.title} className="space-y-3 rounded-lg border border-slate-800 bg-slate-900 p-4">
@@ -93,7 +109,7 @@ function Form({ view }: { view: SettingsView }) {
         >
           Save
         </button>
-        <button type="button" onClick={() => edit(toDraft(view.defaults))} className="rounded bg-slate-800 px-4 py-1.5 text-sm hover:bg-slate-700">
+        <button type="button" onClick={() => { edit(toDraft(view.defaults)); setMode(view.defaults.mode); }} className="rounded bg-slate-800 px-4 py-1.5 text-sm hover:bg-slate-700">
           Fill in defaults
         </button>
       </div>

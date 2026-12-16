@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-export type Page = "dashboard" | "diagnostics" | "processes" | "startup" | "storage" | "developer" | "settings";
+export type Page = "dashboard" | "diagnostics" | "processes" | "startup" | "storage" | "developer" | "activity" | "settings";
 
 interface UiState {
   page: Page;

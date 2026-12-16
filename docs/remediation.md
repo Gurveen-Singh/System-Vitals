@@ -1,0 +1,51 @@
+# Fixes (remediation)
+
+The app starts in **Analyze Only** mode. In **Guided** mode it can make a fix, after showing exactly what would
+change and getting approval for that action. There is no automatic mode and no automatic purge.
+
+## Available fixes
+
+| Fix | What it changes | Undo | Admin |
+|---|---|---|---|
+| Move old temporary files to a holding folder | Files in your own temp folder that were created **and** modified more than 15 days ago | Restore, until you delete them for good | No |
+
+## Safety matrix (old temporary files)
+
+| Risk | Protection | Test |
+|---|---|---|
+| Something happens without approval | Execute needs the ID of a current preview and Guided mode; checked in the backend | refused in Analyze Only, wrong or expired ID; an approval is used once |
+| More files than were shown | Only the previewed list is moved | file added after the preview stays |
+| Recent file with an old date | Both creation and modification must be over 15 days old | unpacked-style file excluded |
+| File changed since preview | Size and both dates re-checked on the open handle | changed file skipped |
+| File in use | Opened with sharing denied; failure means skip | open file skipped |
+| No permission | Skipped, never forced; no elevation | real deny-ACL fixture |
+| Link pointing elsewhere | Links never followed; the open file's resolved path must be inside the temp folder | folder swapped for a junction after preview |
+| Temp folder variable points at personal files | Folder asked of Windows (local app data), not `TEMP` | known-folder test |
+| Program's own files | Files in the folder of a running program are left out | listed exclusion |
+| Lost on crash or power cut | Every item recorded before anything moves; the disk decides what happened | interrupted-run test |
+| Restore destroys newer data | Restore never overwrites | conflict test |
+| Deleting the wrong thing | Separate approval naming the number of files; only held files of that clean-up | wrong count and Analyze Only refused; other clean-up untouched |
+| Stopping midway | Cancel stops before the next file; moved files stay restorable | cancel test |
+
+A move is a rename of the open handle on the same drive: it cannot copy, cross drives or replace a file.
+
+## Where things are
+- Held files: `%LOCALAPPDATA%\dev.systemvitals.app\holding\<number>\<item>.held`
+- `manifest.json` in each of those folders lists the original path, size and dates of every item.
+- Record: `%LOCALAPPDATA%\dev.systemvitals.app\operations.db`. Nothing prunes it.
+
+## Recovering by hand
+If the app cannot run: open the numbered folder, find the file's number in `manifest.json`, then copy
+`<number>.held` back to the listed path under that name.
+
+## Limitations
+- Approving a clean-up frees **no space**; deleting the held files does.
+- A file that a program only has mapped in memory may not be detected as in use. It is moved, not deleted, so
+  restoring fixes it.
+- Empty folders are left behind. Uninstalling the app does not remove the holding folder.
+- No effect on speed is claimed or measured.
+- Uses the signed-in user's temp folder only. `C:\Windows\Temp` needs administrator rights and is not handled.
+
+## Other things the app deletes by itself
+Its own data only: monitoring samples older than the retention setting (default 7 days) and old log files. These
+are not your files, and they are not part of this approval model.

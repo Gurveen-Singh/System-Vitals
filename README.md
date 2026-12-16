@@ -2,7 +2,8 @@
 
 A Windows desktop tool that explains *why* a PC is slow. It samples real system metrics, applies deterministic
 rules over a sustained time window, and reports findings with evidence, confidence, alternative explanations
-and recommended actions. It is **Analyze Only**: it does not change your system.
+and recommended actions. It starts in **Analyze Only** mode and changes nothing until you switch to Guided mode and
+approve a specific action.
 
 Status: early vertical slice (monitoring + root-cause engine). See [ROADMAP.md](ROADMAP.md).
 
@@ -32,6 +33,8 @@ Checks: `cargo test --lib`, `cargo clippy --all-targets -- -D warnings` (in `src
 - A local log file for troubleshooting, shown in Settings. It contains no file names, user names or event text.
 - Developer page: WSL distributions and virtual disks, Docker containers and space (read through Docker's own
   API), development servers, build daemons, databases and left-behind processes ([docs/developer.md](docs/developer.md)).
+- Clean-up of old temporary files (Guided mode): preview every file, approve, restore, or delete for good with a
+  second approval. Nothing is deleted without your approval ([docs/remediation.md](docs/remediation.md)).
 - Settings: sampling interval, retention and diagnostic thresholds, validated and applied without a restart.
 - Local history (7 days by default) in SQLite ([docs/schema.md](docs/schema.md)). No network access, no telemetry.
 

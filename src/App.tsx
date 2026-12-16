@@ -1,4 +1,6 @@
 import { lazy, Suspense } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { api } from "./api/client";
 import { useUi, type Page } from "./store";
 import Dashboard from "./pages/Dashboard";
 
@@ -9,6 +11,7 @@ const Startup = lazy(() => import("./pages/Startup"));
 const Storage = lazy(() => import("./pages/Storage"));
 const Developer = lazy(() => import("./pages/Developer"));
 const Settings = lazy(() => import("./pages/Settings"));
+const Activity = lazy(() => import("./pages/Activity"));
 
 const NAV: { id: Page; label: string }[] = [
   { id: "dashboard", label: "Dashboard" },
@@ -17,16 +20,18 @@ const NAV: { id: Page; label: string }[] = [
   { id: "startup", label: "Startup" },
   { id: "storage", label: "Storage" },
   { id: "developer", label: "Developer" },
+  { id: "activity", label: "Activity" },
   { id: "settings", label: "Settings" },
 ];
 
 export default function App() {
   const { page, setPage } = useUi();
+  const mode = useQuery({ queryKey: ["settings"], queryFn: api.settings }).data?.settings.mode;
   return (
     <div className="flex h-screen">
       <nav aria-label="Primary" className="w-52 shrink-0 border-r border-slate-800 p-3">
         <h1 className="mb-4 px-2 text-lg font-semibold">System Vitals</h1>
-        <p className="mb-3 px-2 text-xs text-slate-400">Mode: Analyze Only</p>
+        <p className="mb-3 px-2 text-xs text-slate-400">Mode: {mode === "guided" ? "Guided" : "Analyze Only"}</p>
         <ul className="space-y-1">
           {NAV.map((n) => (
             <li key={n.id}>
@@ -51,6 +56,7 @@ export default function App() {
           {page === "startup" && <Startup />}
           {page === "storage" && <Storage />}
           {page === "developer" && <Developer />}
+          {page === "activity" && <Activity />}
           {page === "settings" && <Settings />}
         </Suspense>
       </main>
