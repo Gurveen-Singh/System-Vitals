@@ -1,11 +1,14 @@
+import { lazy, Suspense } from "react";
 import { useUi, type Page } from "./store";
 import Dashboard from "./pages/Dashboard";
-import Diagnostics from "./pages/Diagnostics";
-import Processes from "./pages/Processes";
-import Settings from "./pages/Settings";
-import Developer from "./pages/Developer";
-import Startup from "./pages/Startup";
-import Storage from "./pages/Storage";
+
+// Only the Dashboard is needed at start; other pages are loaded when first opened.
+const Diagnostics = lazy(() => import("./pages/Diagnostics"));
+const Processes = lazy(() => import("./pages/Processes"));
+const Startup = lazy(() => import("./pages/Startup"));
+const Storage = lazy(() => import("./pages/Storage"));
+const Developer = lazy(() => import("./pages/Developer"));
+const Settings = lazy(() => import("./pages/Settings"));
 
 const NAV: { id: Page; label: string }[] = [
   { id: "dashboard", label: "Dashboard" },
@@ -41,13 +44,15 @@ export default function App() {
         </ul>
       </nav>
       <main className="flex-1 overflow-auto p-6">
-        {page === "dashboard" && <Dashboard />}
-        {page === "diagnostics" && <Diagnostics />}
-        {page === "processes" && <Processes />}
-        {page === "startup" && <Startup />}
-        {page === "storage" && <Storage />}
-        {page === "developer" && <Developer />}
-        {page === "settings" && <Settings />}
+        <Suspense fallback={<p className="text-sm text-slate-500">Loading…</p>}>
+          {page === "dashboard" && <Dashboard />}
+          {page === "diagnostics" && <Diagnostics />}
+          {page === "processes" && <Processes />}
+          {page === "startup" && <Startup />}
+          {page === "storage" && <Storage />}
+          {page === "developer" && <Developer />}
+          {page === "settings" && <Settings />}
+        </Suspense>
       </main>
     </div>
   );

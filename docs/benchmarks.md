@@ -161,6 +161,25 @@ Peak private memory with the window shown has risen across releases (128, 135, 1
 below the target. Almost all of it is WebView2; the Rust process holds about 15 MB. Every page is in the main
 JavaScript bundle; loading pages on demand is the first thing to try.
 
+## Loading pages on demand (2026-12-16)
+
+Windows had updated to build 26300 (WebView2 159.0.4402.55), so the previous build was re-measured first. Both
+runs: release build, window maximized, one after the other.
+
+| Metric (window shown) | Before | After | Target |
+|---|---|---|---|
+| Private memory, median / max | 134 / 141 MB | 130 / 133 MB | < 150 MB |
+| CPU, share of whole machine | 0.24 % | 0.25 % | < 1 % |
+| Main JavaScript bundle | 307 KB | 264 KB | |
+
+After, by process: renderer 42, GPU 37, browser 24, app (Rust) 12, network 6, storage 3, crash handler 2 MB.
+Minimized: 72 MB median, 0.05 % CPU.
+
+The difference is small, about the size of the variation seen between runs of one build, so the saving is not
+established. Only 43 KB of code moved out of the main bundle. The same "before" build peaked at 146 MB on
+2026-12-11 and 141 MB here, so the earlier reading of memory rising with each page added was at least partly
+run-to-run variation; adding pages was not shown to be the cause. Most memory belongs to WebView2's own processes.
+
 ## What changed between the runs
 - Polling stops while minimized. WebView2 kept `document.visibilityState` at "visible", so the backend now reports
   minimize and restore. Probe: 25 calls in 32 s before, none after.

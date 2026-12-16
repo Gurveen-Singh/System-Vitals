@@ -1,6 +1,6 @@
 # Roadmap and progress log
 
-## Done (verified: 102 Rust tests, 28 frontend tests, opt-in live CPU load test, clippy -D warnings, tsc, vite build)
+## Done (verified: 102 Rust tests, 29 frontend tests, opt-in live CPU load test, clippy -D warnings, tsc, vite build)
 - Phase 1: Tauri/React foundation, shared model, real collectors (sysinfo + PDH), dashboard.
 - Phase 2 (partial): 5 s sampler, ring buffer, SQLite persistence with retention, read-only process explorer.
 - Process explorer: parent/child tree, signatures, service mapping, classification with reasons.
@@ -49,8 +49,9 @@
   flaky Docker pipe test that read the request with a single read.
 - Two unexplained high minimized CPU readings (1.37 %, 0.41 %); not reproduced by stress testing or five later
   runs. Minimize detection is now self-correcting. Watch benchmark results for a recurrence.
-- Peak memory with the window shown is 146 MB against a 150 MB target and has grown with each page added: load
-  pages on demand (code splitting) and re-measure.
+- Peak memory with the window shown: 133 MB after loading pages on demand (141 MB just before; 146 MB on 11 Dec)
+  against a 150 MB target. Most is WebView2 itself (GPU process 37 MB); disabling GPU acceleration is untested and
+  could raise CPU.
 - Benchmarks still missing: Process Explorer open, battery, startup time, multi-hour runs.
 
 ## Known limitations

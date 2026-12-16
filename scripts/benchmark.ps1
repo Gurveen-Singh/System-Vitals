@@ -30,7 +30,7 @@ public static class Win {
 $cores = [Environment]::ProcessorCount
 
 function Get-Tree([int]$RootId) {
-    $all = Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name, WriteTransferCount, KernelModeTime, UserModeTime
+    $all = Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name, CommandLine, WriteTransferCount, KernelModeTime, UserModeTime
     $ids = New-Object 'System.Collections.Generic.HashSet[int]'
     [void]$ids.Add($RootId)
     do {
@@ -42,11 +42,27 @@ function Get-Tree([int]$RootId) {
     $all | Where-Object { $ids.Contains([int]$_.ProcessId) }
 }
 
+# The app itself, or the WebView2 process type from its command line.
+function Get-Kind($p) {
+    if ([int]$p.ProcessId -eq $script:rootId) { return 'app' }
+    if ($p.CommandLine -match '--type=([a-z-]+)') {
+        $type = $Matches[1]
+        if ($type -eq 'utility' -and $p.CommandLine -match '--utility-sub-type=[^.]*\.mojom\.(\w+)') { return $Matches[1] }
+        return $type
+    }
+    return 'browser'
+}
+
 function Get-Memory($Tree) {
     $ids = @($Tree | ForEach-Object { [int]$_.ProcessId })
     $perf = Get-CimInstance Win32_PerfRawData_PerfProc_Process -Property IDProcess, WorkingSetPrivate, WorkingSet |
         Where-Object { $ids -contains [int]$_.IDProcess }
+    $kinds = @{}
+    foreach ($p in $Tree) { $kinds[[int]$p.ProcessId] = Get-Kind $p }
+    $byKind = @{}
+    foreach ($x in $perf) { $k = $kinds[[int]$x.IDProcess]; $byKind[$k] += $x.WorkingSetPrivate / 1MB }
     [pscustomobject]@{
+        ByKind    = $byKind
         PrivateMB = ($perf | Measure-Object WorkingSetPrivate -Sum).Sum / 1MB
         # Counts pages shared between processes more than once.
         TotalWsMB = ($perf | Measure-Object WorkingSet -Sum).Sum / 1MB
@@ -86,6 +102,10 @@ function Measure-Phase([string]$Name) {
         PrivateMBMax        = [math]::Round($private[-1])
         RustPrivateMB       = [math]::Round(($memory.AppMB | Measure-Object -Average).Average)
         SummedWorkingSetMB  = [math]::Round(($memory.TotalWsMB | Measure-Object -Average).Average)
+        # Average private MB per process type, largest first.
+        PrivateByProcess    = (($memory.ByKind | ForEach-Object { $_.GetEnumerator() } | Group-Object Key |
+            ForEach-Object { [pscustomobject]@{ Kind = $_.Name; MB = ($_.Group.Value | Measure-Object -Sum).Sum / $memory.Count } } |
+            Sort-Object MB -Descending | ForEach-Object { "{0}={1:N0}" -f $_.Kind, $_.MB }) -join ', ')
         # All process writes, including inter-process pipes, not only disk.
         IoWriteKBPerSec     = [math]::Round($written / 1KB / $seconds, 1)
     }
