@@ -35,6 +35,8 @@ Checks: `cargo test --lib`, `cargo clippy --all-targets -- -D warnings` (in `src
   API), development servers, build daemons, databases and left-behind processes ([docs/developer.md](docs/developer.md)).
 - Clean-up of old temporary files (Guided mode): preview every file, approve, restore, or delete for good with a
   second approval. Nothing is deleted without your approval ([docs/remediation.md](docs/remediation.md)).
+- Turn off one of your own startup programs (Guided mode): review, approve, and turn it back on from Activity or
+  Task Manager. Nothing is uninstalled or deleted ([docs/remediation.md](docs/remediation.md)).
 - Settings: sampling interval, retention and diagnostic thresholds, validated and applied without a restart.
 - Local history (7 days by default) in SQLite ([docs/schema.md](docs/schema.md)). No network access, no telemetry.
 

@@ -3,9 +3,9 @@
 use crate::engine::{Thresholds, fix};
 use crate::model::*;
 use crate::signature::SignatureInfo;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum StartupSource {
     RunKeyUser,
@@ -14,6 +14,12 @@ pub enum StartupSource {
     StartupFolderAllUsers,
     ScheduledTask,
     Service,
+}
+
+/// Task Manager's on/off switch for an item (the `StartupApproved` registry value): an odd
+/// first byte means turned off; no entry means on.
+pub fn switch_is_on(data: Option<&[u8]>) -> bool {
+    data.and_then(|d| d.first()).is_none_or(|b| b & 1 == 0)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { CleanupItem, CleanupOperation, CleanupPreview, DevReport, HealthReport, HistoryPoint, ProcessInfo, Sample, Settings, SettingsView, StartupReport, StorageStatus, WindowsHealth } from "./types";
+import type { CleanupItem, CleanupOperation, CleanupPreview, DevReport, HealthReport, HistoryPoint, ProcessInfo, Sample, Settings, SettingsView, StartupChange, StartupPreview, StartupReport, StartupSource, StorageStatus, WindowsHealth } from "./types";
 
 export const api = {
   currentSample: () => invoke<Sample>("current_sample"),
@@ -21,6 +21,12 @@ export const api = {
   restoreCleanup: (operation: number) => invoke<CleanupOperation>("restore_cleanup", { operation }),
   deleteHeldFiles: (operation: number, approvedFiles: number) =>
     invoke<CleanupOperation>("delete_held_files", { operation, approvedFiles }),
+  previewStartupChange: (source: StartupSource, name: string) =>
+    invoke<StartupPreview>("preview_startup_change", { source, name }),
+  turnOffStartupItem: (source: StartupSource, name: string, fingerprint: string) =>
+    invoke<StartupChange>("turn_off_startup_item", { source, name, fingerprint }),
+  startupChanges: () => invoke<StartupChange[]>("list_startup_changes"),
+  turnOnStartupItem: (id: number) => invoke<StartupChange>("turn_on_startup_item", { id }),
   settings: () => invoke<SettingsView>("get_settings"),
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
 };

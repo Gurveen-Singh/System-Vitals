@@ -1,6 +1,6 @@
 # Roadmap and progress log
 
-## Done (verified: 102 Rust tests, 29 frontend tests, opt-in live CPU load test, clippy -D warnings, tsc, vite build)
+## Done (verified: 130 Rust tests, 38 frontend tests, opt-in live CPU load test, clippy -D warnings, tsc, vite build)
 - Phase 1: Tauri/React foundation, shared model, real collectors (sysinfo + PDH), dashboard.
 - Phase 2 (partial): 5 s sampler, ring buffer, SQLite persistence with retention, read-only process explorer.
 - Process explorer: parent/child tree, signatures, service mapping, classification with reasons.
@@ -17,6 +17,11 @@
   six rules (docs/developer.md).
 - Phase 5 (partial): clean-up of old temporary files with preview, approval, holding folder, restore, approved
   deletion and a record (docs/remediation.md). Settings has Analyze Only / Guided.
+- Phase 5 (partial): turning one of the signed-in user's startup programs off and on again, through Task
+  Manager's own switch, with review, approval, a saved earlier state and a record (docs/remediation.md).
+- Peak memory cut from 141-145 MB to 109 MB by running WebView2 with `--disable-gpu` (docs/benchmarks.md).
+- Log warning when the page calls the backend while the window is minimized (callwatch.rs), so a recurrence
+  of the unexplained minimized-CPU readings names its cause.
 - Fixed the test-process crash: releasing COM unloaded `urlmon.dll` after a shortcut was read (3 of 30 runs of a
   reproduction before, 0 of 60 after).
 - Idle targets met in docs/benchmarks.md (0.22% CPU, 122 MB private with Dashboard maximized).
@@ -37,8 +42,10 @@
   Boot duration needs administrator rights.
 - Verify the blue screen, service, driver, disk and hardware event paths on a machine that has such events.
 - Startup impact per program (only current memory is shown).
-- Phase 5 remainder: more fixes (startup items, caches), administrator elevation, before/after performance
-  comparison.
+- Phase 5 remainder: more fixes (browser and developer caches; startup items for all users, tasks and services
+  need elevation), administrator elevation, before/after performance comparison.
+- Turning a startup item off has only been run against a throwaway registry key, never on a real item: both of
+  this machine's own items (Discord, Docker Desktop) are already off. Its first real use is the owner's.
 - First real clean-up on the owner's machine has not been run (it needs their approval).
 - Phase 6: optional AI assistant. Phase 7: installer, updater, security review.
 - More component tests, end-to-end tests.
@@ -47,11 +54,12 @@
 - Window state at launch: page stuck paused while shown, 4 of about 9 launches of one build, cause unknown;
   0 of 38 launches since (22 with diagnostics only, 16 with the fail-safe changes). Fail-safes now guarantee
   recovery on user input; watch the log for "window minimized" right after start.
-- Two unexplained high minimized CPU readings (1.37 %, 0.41 %); not reproduced by stress testing or five later
-  runs. Minimize detection is now self-correcting. Watch benchmark results for a recurrence.
-- Peak memory with the window shown: 133 MB after loading pages on demand (141 MB just before; 146 MB on 11 Dec)
-  against a 150 MB target. Most is WebView2 itself (GPU process 37 MB); disabling GPU acceleration is untested and
-  could raise CPU.
+- Unexplained high minimized CPU readings (1.37 %, 0.41 % earlier; one 10 s slice of 1.82 % in 30 minutes of
+  soak on 2026-12-17, all in WebView2 processes with no backend calls). Not reproduced on demand. The app now logs
+  page calls made while minimized (a recurrence from the page would name the command) and
+  `scripts/soak-minimized.ps1` repeats the check. Suspected outside trigger (e.g. taskbar preview) is not proven.
+- Memory: 109 MB peak with `--disable-gpu`, against a 150 MB target. CPU with software drawing was measured only
+  at this machine's screen size; a high-resolution or multi-monitor display may cost more.
 - Benchmarks still missing: Process Explorer open, battery, startup time, multi-hour runs.
 
 ## Known limitations

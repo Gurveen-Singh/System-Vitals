@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
-import type { CleanupOperation, CleanupReason } from "../api/types";
+import type { CleanupOperation, CleanupReason, StartupChange } from "../api/types";
 import { fmtBytes } from "../components/Bits";
 
 const REASON: Record<CleanupReason, string> = {
@@ -18,6 +18,7 @@ const REASON: Record<CleanupReason, string> = {
 
 export default function Activity() {
   const { data, isError, error } = useQuery({ queryKey: ["cleanups"], queryFn: api.cleanups });
+  const startup = useQuery({ queryKey: ["startupChanges"], queryFn: api.startupChanges });
   return (
     <div className="space-y-6">
       <h2 className="text-xl font-semibold">Activity</h2>
@@ -26,11 +27,53 @@ export default function Activity() {
         deleted automatically.
       </p>
       {isError && <p role="alert" className="text-red-400">Could not read the record: {String(error)}</p>}
-      {data?.length === 0 && <p className="text-sm text-slate-400">No changes have been made.</p>}
+      {startup.isError && <p role="alert" className="text-red-400">Could not read the startup record: {String(startup.error)}</p>}
+      {data?.length === 0 && startup.data?.length === 0 && (
+        <p className="text-sm text-slate-400">No changes have been made.</p>
+      )}
       <ul className="space-y-3">
+        {startup.data?.map((c) => <StartupEntry key={`s${c.id}`} c={c} />)}
         {data?.map((o) => <Entry key={o.id} o={o} />)}
       </ul>
     </div>
+  );
+}
+
+const STARTUP_REASON: Record<NonNullable<StartupChange["reason"]>, string> = {
+  accessDenied: "Windows denied access",
+  interrupted: "interrupted before it finished",
+  notVerified: "the change did not read back as written",
+  failed: "Windows reported an error",
+};
+
+function StartupEntry({ c }: { c: StartupChange }) {
+  const client = useQueryClient();
+  const on = useMutation({
+    mutationFn: () => api.turnOnStartupItem(c.id),
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: ["startupChanges"] });
+      void client.invalidateQueries({ queryKey: ["startup"] });
+    },
+  });
+  const state = {
+    pending: "in progress",
+    turnedOff: "turned off at sign-in",
+    turnedOn: "turned back on",
+    failed: `not changed${c.reason ? ` (${STARTUP_REASON[c.reason]})` : ""}`,
+  }[c.status];
+  return (
+    <li className="space-y-2 rounded-lg border border-slate-800 bg-slate-900 p-4 text-sm">
+      <div className="font-medium">Startup program · {new Date(c.createdMs).toLocaleString()}</div>
+      <p className="text-slate-400">
+        “{c.name}”: {state}
+      </p>
+      {on.isError && <p role="alert" className="text-red-400">{String(on.error)}</p>}
+      {c.status === "turnedOff" && (
+        <button onClick={() => on.mutate()} disabled={on.isPending} className="rounded bg-slate-800 px-3 py-1 hover:bg-slate-700 disabled:opacity-50">
+          {on.isPending ? "Turning on…" : `Turn “${c.name}” back on`}
+        </button>
+      )}
+    </li>
   );
 }
 

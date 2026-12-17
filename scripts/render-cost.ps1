@@ -4,6 +4,8 @@ param(
     [string[]]$Pages = @('Dashboard', 'Diagnostic Center', 'Settings'),
     [int]$Seconds = 60,
     [int]$WarmupSeconds = 60,
+    # Added to the WebView2 arguments, for comparing browser options.
+    [string]$ExtraArgs = '',
     [string]$Exe = (Join-Path $PSScriptRoot '..\src-tauri\target\release\system-vitals.exe')
 )
 $ErrorActionPreference = 'Stop'
@@ -37,7 +39,7 @@ function Get-Kind($p) {
     return 'browser'
 }
 
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9223'
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = ('--remote-debugging-port=9223 ' + $ExtraArgs).Trim()
 $app = Start-Process -FilePath (Resolve-Path $Exe) -PassThru
 Remove-Item Env:\WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
 $script:rootId = $app.Id

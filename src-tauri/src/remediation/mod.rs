@@ -3,11 +3,15 @@
 //! approval naming how many. Nothing is purged automatically. No commands are run.
 mod files;
 mod journal;
+mod startup_items;
 
 #[cfg(test)]
 mod tests;
 
 pub use files::{known_temp_dir, running_executables, time_ms as files_time_ms};
+pub use startup_items::{
+    ChangeStatus, Locations, STARTUP_ITEM_OFF, StartupChange, StartupChanges, StartupPreview,
+};
 
 use crate::settings::Mode;
 use journal::Journal;
@@ -26,7 +30,7 @@ const SAVE_EVERY: usize = 100;
 const HANDLER: &str = "oldTempFiles";
 
 /// What a fix does, shown before it can be approved.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HandlerInfo {
     pub id: &'static str,
@@ -169,6 +173,8 @@ pub struct Engine {
     /// Held while any change is being made: one at a time.
     busy: Mutex<()>,
     pub progress: Progress,
+    /// Turning startup programs off and on.
+    pub startup: StartupChanges,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -197,6 +203,7 @@ impl Engine {
         std::fs::create_dir_all(&holding)
             .map_err(|e| format!("could not create the holding folder: {e}"))?;
         let journal = Journal::open(&data_dir.join("operations.db")).map_err(db)?;
+        let startup = StartupChanges::open(&data_dir.join("operations.db"), Locations::system())?;
         let engine = Self {
             journal: Mutex::new(journal),
             holding,
@@ -204,6 +211,7 @@ impl Engine {
             preview: Mutex::new(None),
             busy: Mutex::new(()),
             progress: Progress::default(),
+            startup,
         };
         engine.reconcile()?;
         Ok(engine)

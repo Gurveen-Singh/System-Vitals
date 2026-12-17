@@ -321,3 +321,24 @@ export interface CleanupItem {
   status: "pending" | "moved" | "skipped" | "restored" | "deleted";
   reason: CleanupReason | null;
 }
+
+export interface StartupPreview {
+  handler: { id: string; title: string; changes: string; undoable: boolean; requiresAdmin: boolean };
+  source: StartupSource;
+  name: string;
+  /** The command, or the shortcut's path, that Windows would no longer start. */
+  details: string;
+  fingerprint: string;
+}
+
+export type StartupChangeStatus = "pending" | "turnedOff" | "turnedOn" | "failed";
+export type StartupChangeReason = "accessDenied" | "interrupted" | "notVerified" | "failed";
+
+export interface StartupChange {
+  id: number;
+  createdMs: number;
+  source: StartupSource;
+  name: string;
+  status: StartupChangeStatus;
+  reason: StartupChangeReason | null;
+}

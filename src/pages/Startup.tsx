@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import type { StartupItem, StartupSource, StartupTrigger } from "../api/types";
 import { fmtBytes } from "../components/Bits";
+import TurnOffStartup, { canTurnOff } from "../components/TurnOffStartup";
 
 const SOURCE: Record<StartupSource, string> = {
   runKeyUser: "Registry (you)",
@@ -41,6 +42,7 @@ export default function Startup() {
   const client = useQueryClient();
   const [showMicrosoft, setShowMicrosoft] = useState(false);
   const [showServices, setShowServices] = useState(false);
+  const [reviewing, setReviewing] = useState<StartupItem | null>(null);
   const { data: r, isLoading, isFetching, isError, error } = useQuery({
     queryKey: ["startup"],
     queryFn: () => api.startup(false),
@@ -142,6 +144,7 @@ export default function Startup() {
                       <th scope="col" className="px-2 py-1 font-normal">Status</th>
                       <th scope="col" className="px-2 py-1 font-normal">Publisher</th>
                       <th scope="col" className="px-2 py-1 font-normal">Running now</th>
+                      <th scope="col" className="px-2 py-1 font-normal"><span className="sr-only">Action</span></th>
                     </tr>
                   </thead>
                   <tbody>
@@ -158,15 +161,29 @@ export default function Startup() {
                           {i.signature.status !== "trusted" && <span className="block text-slate-500">Not verified ({i.signature.status})</span>}
                         </td>
                         <td className="px-2 py-1 text-xs">{running(i)}</td>
+                        <td className="px-2 py-1 text-right text-xs">
+                          {canTurnOff(i) && (
+                            <button
+                              onClick={() => setReviewing(i)}
+                              aria-label={`Turn off ${i.name}`}
+                              className="rounded bg-slate-800 px-2 py-1 hover:bg-slate-700"
+                            >
+                              Turn off…
+                            </button>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
             )}
+            {reviewing && (
+              <TurnOffStartup key={`${reviewing.source}:${reviewing.name}`} item={reviewing} onClose={() => setReviewing(null)} />
+            )}
             <p className="mt-2 text-xs text-slate-500">
-              Read-only. To turn a program off now, use Task Manager &gt; Startup apps. Changing items from System
-              Vitals arrives with the remediation framework.
+              You can turn off your own startup programs here, after reviewing and approving each one. Items for all
+              users, scheduled tasks and services are shown but cannot be changed from System Vitals yet.
             </p>
           </section>
         </>

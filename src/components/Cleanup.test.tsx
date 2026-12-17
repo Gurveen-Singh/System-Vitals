@@ -2,7 +2,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { CleanupOperation, CleanupPreview, Mode } from "../api/types";
+import type { CleanupOperation, CleanupPreview, Mode, StartupChange } from "../api/types";
 import Activity from "../pages/Activity";
 import Cleanup from "./Cleanup";
 
@@ -23,6 +23,10 @@ const operation: CleanupOperation = {
 const execute = vi.fn(async (_id: string) => ({ ...operation, held: 1, heldBytes: 1024 }));
 const restore = vi.fn(async (_op: number) => operation);
 const remove = vi.fn(async (_op: number, _files: number) => operation);
+const startupChange: StartupChange = {
+  id: 7, createdMs: 0, source: "runKeyUser", name: "Chat app", status: "turnedOff", reason: null,
+};
+const turnOn = vi.fn(async (_id: number) => ({ ...startupChange, status: "turnedOn" as const }));
 vi.mock("../api/client", () => ({
   api: {
     settings: async () => ({ settings: { mode } }),
@@ -34,10 +38,12 @@ vi.mock("../api/client", () => ({
     cleanupItems: async () => [],
     restoreCleanup: (op: number) => restore(op),
     deleteHeldFiles: (op: number, files: number) => remove(op, files),
+    startupChanges: async () => [startupChange],
+    turnOnStartupItem: (id: number) => turnOn(id),
   },
 }));
 
-beforeEach(() => { execute.mockClear(); restore.mockClear(); remove.mockClear(); });
+beforeEach(() => { execute.mockClear(); restore.mockClear(); remove.mockClear(); turnOn.mockClear(); });
 afterEach(cleanup);
 
 const show = (ui: React.ReactNode) =>
@@ -87,4 +93,12 @@ it("cannot delete in Analyze Only mode, but can still restore", async () => {
   expect(start.disabled).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Restore 2 files" }));
   await waitFor(() => expect(restore).toHaveBeenCalledWith(3));
+});
+
+it("lists a turned-off startup program and turns it back on", async () => {
+  mode = "analyzeOnly";
+  show(<Activity />);
+  expect(await screen.findByText(/“Chat app”: turned off at sign-in/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Turn “Chat app” back on" }));
+  await waitFor(() => expect(turnOn).toHaveBeenCalledWith(7));
 });

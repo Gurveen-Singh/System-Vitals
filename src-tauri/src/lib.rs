@@ -1,7 +1,8 @@
 pub mod baseline;
+pub mod callwatch;
 pub mod classify;
 pub mod collector;
-pub mod com;
+mod com;
 pub mod devenv;
 pub mod devenv_collect;
 pub mod docker;
@@ -30,11 +31,11 @@ use collector::{Collector, ProcessInfo, ProcessMonitor};
 use devenv::DevReport;
 use health::WindowsHealth;
 use model::{HealthReport, HistoryPoint, Sample};
-use remediation::{Engine, Operation, OperationItem, Preview};
+use remediation::{Engine, Operation, OperationItem, Preview, StartupChange, StartupPreview};
 use report_cache::ReportCache;
 use settings::{RING_CAPACITY, Settings};
 use signature::SignatureCache;
-use startup::StartupReport;
+use startup::{StartupReport, StartupSource};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -62,6 +63,8 @@ const DEV_MAX_AGE: Duration = Duration::from_secs(120);
 struct AppState {
     /// Whether the window is shown (not minimized), as last reported to the page.
     window_shown: AtomicBool,
+    /// Notices page calls made while minimized.
+    calls: callwatch::CallWatch,
     /// A failed window-state read has been logged (logged once to keep the log small).
     window_read_failed: AtomicBool,
     processes: Mutex<ProcessMonitor>,
@@ -179,6 +182,7 @@ fn sync_window_state<R: Runtime>(
     let shown = shown_from(&minimized);
     let minimized = !shown;
     if window_state_changed(&state.window_shown, shown) {
+        state.calls.window_changed(Instant::now());
         log::info!(
             "window {} ({source})",
             if minimized { "minimized" } else { "shown" }
@@ -474,6 +478,41 @@ fn delete_held_files(
         .delete_held(operation, approved_files, state.settings().mode)
 }
 
+// Startup programs: the interface names the item it was shown (source and name); the backend
+// reads it again and refuses the change if it no longer matches what was reviewed.
+
+#[tauri::command(async)]
+fn preview_startup_change(
+    state: tauri::State<'_, Shared>,
+    source: StartupSource,
+    name: String,
+) -> Result<StartupPreview, String> {
+    state.engine()?.startup.preview(source, &name)
+}
+
+#[tauri::command(async)]
+fn turn_off_startup_item(
+    state: tauri::State<'_, Shared>,
+    source: StartupSource,
+    name: String,
+    fingerprint: String,
+) -> Result<StartupChange, String> {
+    state
+        .engine()?
+        .startup
+        .turn_off(source, &name, &fingerprint, now_ms(), state.settings().mode)
+}
+
+#[tauri::command(async)]
+fn list_startup_changes(state: tauri::State<'_, Shared>) -> Result<Vec<StartupChange>, String> {
+    state.engine()?.startup.list()
+}
+
+#[tauri::command(async)]
+fn turn_on_startup_item(state: tauri::State<'_, Shared>, id: i64) -> Result<StartupChange, String> {
+    state.engine()?.startup.turn_on(id)
+}
+
 #[tauri::command(async)]
 fn analyze_now(state: tauri::State<'_, Shared>) -> Result<HealthReport, String> {
     let started = Instant::now();
@@ -552,6 +591,25 @@ fn list_processes(state: tauri::State<'_, Shared>) -> Result<Vec<ProcessInfo>, S
         .processes())
 }
 
+/// Wraps the command handler so every call from the page is noticed (see `callwatch`).
+fn watched<R: Runtime>(
+    handler: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        // Only the command name is looked at.
+        if let Some(state) = invoke.message.webview_ref().try_state::<Shared>()
+            && let Some(note) = state.calls.note(
+                invoke.message.command(),
+                state.window_shown.load(Ordering::SeqCst),
+                Instant::now(),
+            )
+        {
+            log::warn!("{note}");
+        }
+        handler(invoke)
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -590,6 +648,7 @@ pub fn run() {
             let signatures = Arc::new(SignatureCache::new());
             let state: Shared = Arc::new(AppState {
                 window_shown: AtomicBool::new(true),
+                calls: callwatch::CallWatch::default(),
                 window_read_failed: AtomicBool::new(false),
                 processes: Mutex::new(ProcessMonitor::with_signatures(signatures.clone())),
                 signatures,
@@ -616,7 +675,7 @@ pub fn run() {
             })?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(watched(tauri::generate_handler![
             current_sample,
             history,
             analyze_now,
@@ -632,13 +691,17 @@ pub fn run() {
             cleanup_items,
             restore_cleanup,
             delete_held_files,
+            preview_startup_change,
+            turn_off_startup_item,
+            list_startup_changes,
+            turn_on_startup_item,
             start_storage_scan,
             cancel_storage_scan,
             storage_status,
             list_processes,
             get_settings,
             save_settings
-        ])
+        ]))
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

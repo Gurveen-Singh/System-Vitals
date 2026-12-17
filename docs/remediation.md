@@ -8,6 +8,7 @@ change and getting approval for that action. There is no automatic mode and no a
 | Fix | What it changes | Undo | Admin |
 |---|---|---|---|
 | Move old temporary files to a holding folder | Files in your own temp folder that were created **and** modified more than 15 days ago | Restore, until you delete them for good | No |
+| Turn off a startup program | One registry value, the per-user on/off switch on Task Manager's Startup tab | Turn back on (Activity or Task Manager) | No |
 
 ## Safety matrix (old temporary files)
 
@@ -29,13 +30,35 @@ change and getting approval for that action. There is no automatic mode and no a
 
 A move is a rename of the open handle on the same drive: it cannot copy, cross drives or replace a file.
 
+## Safety matrix (startup programs)
+
+The change is Windows' own switch: `HKCU\...\Explorer\StartupApproved\Run` (registry items) or `...\StartupFolder`
+(shortcuts in your Startup folder), the value Task Manager writes. The Run entry, the shortcut and the program are
+never touched, and a running program is not stopped.
+
+| Risk | Protection | Test |
+|---|---|---|
+| Changed without approval | Guided mode checked in the backend; the review and the checkbox come first in the interface | refused in Analyze Only; nothing recorded |
+| Not what was reviewed | The review returns a fingerprint (the command, or the shortcut's path, size and date); the change is refused if it no longer matches | changed command and replaced shortcut refused |
+| Needs administrator rights | Only the signed-in user's own items; machine-wide items, tasks and services are refused in the backend | refused, with the reason |
+| Cannot go back | The switch's earlier bytes (or "no entry") are saved before the change; turning back on restores exactly that | exact-bytes and no-entry tests |
+| Undo overwrites someone else's change | If the program was already turned on (for example in Task Manager), nothing is written | test |
+| Lost on crash | The change is recorded as pending before the registry is written; the registry decides at next start | interrupted-before and interrupted-after tests |
+| Written wrongly | The value is read back; if it differs the earlier state is put back | not tested directly (a failed write cannot be forced safely); reported as "not verified" |
+| Other programs affected | Only the one named value is written | other switches and the Run entry unchanged |
+
+Tests use a throwaway key under `HKCU\Software\sv-test-...` and a throwaway folder, never the real keys.
+A program may start again if it re-adds itself to Run at its next launch; turning it off again is then a new review.
+
 ## Where things are
 - Held files: `%LOCALAPPDATA%\dev.systemvitals.app\holding\<number>\<item>.held`
 - `manifest.json` in each of those folders lists the original path, size and dates of every item.
-- Record: `%LOCALAPPDATA%\dev.systemvitals.app\operations.db`. Nothing prunes it.
+- Record: `%LOCALAPPDATA%\dev.systemvitals.app\operations.db` (tables `operations`, `operation_items` and
+  `startup_changes`). Nothing prunes it.
 
 ## Recovering by hand
-If the app cannot run: open the numbered folder, find the file's number in `manifest.json`, then copy
+**Startup program:** Task Manager > Startup apps > right-click the program > Enable. That is the same switch.
+**Old temporary files**, if the app cannot run: open the numbered folder, find the file's number in `manifest.json`, then copy
 `<number>.held` back to the listed path under that name.
 
 ## Limitations

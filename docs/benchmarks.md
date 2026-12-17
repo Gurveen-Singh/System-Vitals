@@ -191,6 +191,72 @@ Shown, by process: renderer 46, GPU 41, browser 25, app 14, network 6, storage 3
 5 MB under the target; the previous run peaked at 133 MB. One run, so it is not known how much is the change.
 Minimized memory was not trimmed this time (128 MB against 67-104 MB before).
 
+## Memory investigation: WebView2 browser options (2026-12-17)
+
+The 2026-12-17 clean-up build peaked at 145 MB, 5 MB under the target. By process type the largest were the page's
+renderer (about 42 MB), the GPU process (about 40 MB) and the browser process (about 26 MB). Browser options can be
+tried without changing the app, through `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`; `scripts/memory-compare.ps1`
+launches the same release build with each option set in turn, four rounds, interleaved so that drift in the machine
+affects all sets alike (window maximized, 45 s warm-up, 60 s measured).
+
+| Option | Private memory, median of 4 runs | Highest peak | CPU (mean of 4) |
+|---|---|---|---|
+| none (as shipped) | 134 MB | 141 MB | 0.26 % |
+| `--in-process-gpu` | 107 MB | 110 MB | 0.27 % |
+| `--disable-gpu` | 108 MB | 113 MB | 0.28 % |
+
+Run-to-run spread within a set was about 2 MB, so the 27 MB saving is far outside it. Both options remove the
+separate 40 MB GPU process: `--in-process-gpu` moves GPU work into the browser process (40 MB there), `--disable-gpu`
+uses software drawing and leaves a 14 MB GPU process.
+
+CPU by page (`scripts/render-cost.ps1 -ExtraArgs`, 45 s per page, one run per option, then Dashboard repeated):
+
+| Total CPU, share of machine | none | `--in-process-gpu` | `--disable-gpu` |
+|---|---|---|---|
+| Dashboard | 0.20, 0.20 % | 0.26, 0.30 % | 0.84, 0.26, 0.24 % |
+| Process Explorer | 0.35 % | 0.27 % | 0.33 % |
+| Diagnostic Center | 0.06 % | 0.08 % | 0.08 % |
+
+One `--disable-gpu` Dashboard reading (0.84 %, with about twice the page layouts) did not repeat in two further runs
+and is unexplained. **Chosen: `--disable-gpu`**, set as `additionalBrowserArgs` in `tauri.conf.json` (with Tauri's
+own default `--disable-features=...`, which setting the option replaces). Reasons: it saves the same memory with the
+same measured CPU, keeps the GPU in a separate process, and does not depend on the graphics driver; in-process GPU
+might take the whole browser process down with a driver fault (not tested). Not measured: high-resolution or multi-monitor
+displays, where software drawing may cost more CPU, other machines, battery. If CPU on such a display is a problem,
+remove the option (memory returns to about 134 MB).
+
+Release build with the option, window maximized (full `benchmark.ps1`):
+
+| Metric | Shown (Dashboard) | Minimized | Target |
+|---|---|---|---|
+| CPU, share of whole machine | 0.27 % | 0.04 % | < 1 % |
+| Private memory, median / max | 108 / 109 MB | 107 / 108 MB | < 150 MB |
+
+Shown, by process: renderer 41, browser 26, app 15, GPU 14, network 7, storage 3, crash handler 2 MB.
+
+## Minimized CPU soak (2026-12-17)
+
+`scripts/soak-minimized.ps1` launches the release build six times (same build as above), minimizes it after 8, 30,
+8, 60, 15 and 30 s (including right after start, where the window-state race was seen), waits 20 s, then records CPU
+per WebView2 process type in 10 s slices for 5 minutes (30 slices per launch, 180 in all), and reads the app's log.
+
+| Launch (minimized after) | Average CPU | Worst 10 s slice |
+|---|---|---|
+| 8 s | 0.054 % | 0.12 % |
+| 30 s | 0.052 % | 0.17 % |
+| 8 s | 0.056 % | 0.21 % |
+| 60 s | 0.043 % | 0.12 % |
+| 15 s | 0.123 % | **1.82 %** at +222 s |
+| 30 s | 0.058 % | 0.14 % |
+
+One slice in 180 was high: 1.82 % of the machine for 10 s, split between the page renderer (0.68), the GPU process
+(0.58) and the browser process (0.41). The Rust process was not involved, the log had no "calls while the window was
+minimized" warning (the new check in `callwatch.rs`), and no state change: the page was not polling. That is
+drawing work in WebView2 with no cause from inside the app. A likely trigger is something outside the app asking
+for its window contents (for example a taskbar preview), but that was **not shown**. The earlier readings (Rust
+process at 0.57 % over 120 s; 0.41 % total) did not recur in 30 minutes, so they remain unexplained; neither this
+spike nor those are large enough to change the average (0.064 % over all launches, 0.04 % in the full benchmark).
+
 ## What changed between the runs
 - Polling stops while minimized. WebView2 kept `document.visibilityState` at "visible", so the backend now reports
   minimize and restore. Probe: 25 calls in 32 s before, none after.

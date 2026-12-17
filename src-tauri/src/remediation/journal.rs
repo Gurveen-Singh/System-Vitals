@@ -8,14 +8,14 @@ pub struct Journal {
     conn: Connection,
 }
 
-fn to_text<T: serde::Serialize>(v: &T) -> String {
+pub(super) fn to_text<T: serde::Serialize>(v: &T) -> String {
     serde_json::to_value(v)
         .ok()
         .and_then(|v| v.as_str().map(String::from))
         .unwrap_or_default()
 }
 
-fn from_text<T: serde::de::DeserializeOwned>(s: String) -> Option<T> {
+pub(super) fn from_text<T: serde::de::DeserializeOwned>(s: String) -> Option<T> {
     serde_json::from_value(serde_json::Value::String(s)).ok()
 }
 

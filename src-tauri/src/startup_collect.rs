@@ -264,7 +264,12 @@ mod win {
         values(root, &format!("{APPROVED}{which}"))
             .unwrap_or_default()
             .into_iter()
-            .map(|(name, _, data)| (name.to_lowercase(), data.first().is_none_or(|b| b & 1 == 0)))
+            .map(|(name, _, data)| {
+                (
+                    name.to_lowercase(),
+                    crate::startup::switch_is_on(Some(&data)),
+                )
+            })
             .collect()
     }
 

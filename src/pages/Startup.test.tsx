@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
-import type { StartupItem, StartupReport } from "../api/types";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { Mode, StartupChange, StartupItem, StartupReport } from "../api/types";
 import Startup from "./Startup";
 
 const item = (over: Partial<StartupItem> & { name: string }): StartupItem => ({
@@ -24,6 +24,7 @@ const report: StartupReport = {
     item({ name: "Old helper", enabled: false }),
     item({ name: "OneDrive", microsoft: true, signature: { status: "trusted", publisher: "Microsoft Corporation" } }),
     item({ name: "Vendor service", source: "service", trigger: "automatic" }),
+    item({ name: "Machine tool", source: "runKeyMachine" }),
   ],
   signIns: [
     { atMs: 3e12, startupAfterMs: 20_000 },
@@ -35,7 +36,22 @@ const report: StartupReport = {
   problems: ["Scheduled tasks: 2 folders or tasks could not be read without administrator rights"],
 };
 
-vi.mock("../api/client", () => ({ api: { startup: async () => report } }));
+let mode: Mode = "guided";
+const turnOff = vi.fn(async (_source: string, _name: string, _fingerprint: string): Promise<StartupChange> => ({
+  id: 1, createdMs: 0, source: "runKeyUser", name: "Chat app", status: "turnedOff", reason: null,
+}));
+vi.mock("../api/client", () => ({
+  api: {
+    startup: async () => report,
+    settings: async () => ({ settings: { mode } }),
+    previewStartupChange: async (source: string, name: string) => ({
+      handler: { id: "startupItemOff", title: "t", changes: "c", undoable: true, requiresAdmin: false },
+      source, name, details: "C:\\Apps\\chat.exe --tray", fingerprint: "fp1",
+    }),
+    turnOffStartupItem: (s: string, n: string, f: string) => turnOff(s, n, f),
+  },
+}));
+beforeEach(() => { mode = "guided"; turnOff.mockClear(); });
 afterEach(cleanup);
 
 const show = () =>
@@ -50,7 +66,7 @@ it("summarises sign-in time, counts and unreadable sources", async () => {
   expect(await screen.findByText("20 s")).toBeTruthy(); // median of 20, 40, 10
   expect(screen.getByText(/could not be read without administrator rights/)).toBeTruthy();
   // Chat app and Old helper are non-Microsoft, non-service; only Chat app is on.
-  expect(screen.getByText("Non-Microsoft programs that start").nextSibling?.textContent).toBe("1");
+  expect(screen.getByText("Non-Microsoft programs that start").nextSibling?.textContent).toBe("2");
 });
 
 it("hides Microsoft items and services until asked", async () => {
@@ -63,4 +79,35 @@ it("hides Microsoft items and services until asked", async () => {
   fireEvent.click(screen.getByLabelText("Show services"));
   expect(screen.getByText("OneDrive")).toBeTruthy();
   expect(screen.getByText("Vendor service")).toBeTruthy();
+});
+
+it("offers Turn off only for the user's own programs that are on", async () => {
+  show();
+  await screen.findByText("Chat app");
+  expect(screen.getByRole("button", { name: "Turn off Chat app" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Turn off Old helper" })).toBeNull(); // already off
+  expect(screen.queryByRole("button", { name: "Turn off Machine tool" })).toBeNull(); // needs administrator
+});
+
+it("changes nothing until the program is reviewed and approved", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Turn off Chat app" }));
+  expect(await screen.findByText("C:\\Apps\\chat.exe --tray")).toBeTruthy();
+  expect(screen.getByText(/Nothing is deleted or uninstalled/)).toBeTruthy();
+  const button = screen.getByRole("button", { name: "Turn off" }) as HTMLButtonElement;
+  expect(button.disabled).toBe(true);
+  expect(turnOff).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("checkbox", { name: /I approve turning off/ }));
+  fireEvent.click(button);
+  await waitFor(() => expect(turnOff).toHaveBeenCalledWith("runKeyUser", "Chat app", "fp1"));
+  expect(await screen.findByText(/will not start at your next sign-in/)).toBeTruthy();
+});
+
+it("cannot change anything in Analyze Only mode", async () => {
+  mode = "analyzeOnly";
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Turn off Chat app" }));
+  expect(await screen.findByText(/Analyze Only mode/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Turn off" })).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: /I approve/ })).toBeNull();
 });

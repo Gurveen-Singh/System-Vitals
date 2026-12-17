@@ -33,7 +33,12 @@ Default mode is **Analyze Only**. The only code that changes the system is `reme
 - `docker.rs` (read-only Engine API client over the named pipe, 5 s timeout), `devenv_collect.rs` (WSL registry, .wslconfig, virtual disks, dev processes, listening ports), `devenv.rs` (rules). See docs/developer.md.
 - `winreg.rs` — shared read-only registry helpers.
 - `remediation/` — `mod.rs` (engine and approval rules), `files.rs` (finding and moving, handle-based), `journal.rs`
-  (operations.db), `tests.rs` (safety tests). `com.rs` — COM apartment kept alive.
+  (operations.db), `startup_items.rs` (turn a user's startup program off/on through Task Manager's StartupApproved
+  switch; tests use a throwaway `HKCU\Software\sv-test-*` key, never the real keys), `tests.rs` (safety tests).
+  `com.rs` — COM apartment kept alive.
+- `callwatch.rs` — logs (command name and count only) page calls made while minimized.
+- `tauri.conf.json` runs WebView2 with `--disable-gpu` (saves about 27 MB; docs/benchmarks.md). The option replaces
+  Tauri's default browser arguments, so the config repeats `--disable-features=...`; keep both.
 - `logging.rs` — JSON-lines log file in the app's local log folder (`%LOCALAPPDATA%\dev.systemvitals.app\logs`), 1 MB x 4 files, panic hook.
 - `store.rs` — SQLite (JSON payload per sample, retention from settings, default 7 days). `lib.rs` — state, sampler thread (interval from settings, default 5 s), Tauri commands.
 
