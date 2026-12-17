@@ -33,7 +33,7 @@ const labels = new Map<string, string>();
 const MAX_LABELS = 4000;
 
 /** Time of day, with the date added when the data covers more than one day. */
-export function timeFormatter(points: HistoryPoint[]): (tsMs: number) => string {
+export function timeFormatter(points: { tsMs: number }[]): (tsMs: number) => string {
   // Earliest and latest rather than first and last: a clock change can put points out of order.
   const times = points.map((p) => p.tsMs);
   const multiDay =

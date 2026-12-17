@@ -23,7 +23,7 @@ over available categories. The worst-category term stops one troubled area being
 | Startup | 0.08 |
 | Background | 0.08 |
 | Drivers | 0.05 |
-| Power | 0 (collector not yet implemented) |
+| Power | 0.05 (power settings while plugged in; battery wear counts little, see docs/rules.md) |
 
 A category is `None` (excluded, not zero) when no sensor data exists or fewer than `min_samples` (12) samples were collected.
 Missing sensors therefore never reduce the score. Weights are initial engineering judgement, not empirically fitted.

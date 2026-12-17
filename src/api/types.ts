@@ -1,344 +1,85 @@
-// Mirrors src-tauri/src/model.rs (serde camelCase). Keep in sync.
-export type Reading =
-  | { state: "value"; value: number }
-  | { state: "unsupported" }
-  | { state: "unavailable" };
+// Types shared with the backend. They are generated from the Rust model by `cargo test` (ts-rs) into
+// ./generated, so they cannot drift from it: never edit those files, change the Rust type and re-run
+// `cd src-tauri && cargo test --lib export_bindings`, then `npx tsc --noEmit`.
+export type { BatteryHealth } from "./generated/BatteryHealth";
+export type { Category } from "./generated/Category";
+export type { CategoryScore } from "./generated/CategoryScore";
+export type { ChangeReason } from "./generated/ChangeReason";
+export type { ChangeStatus } from "./generated/ChangeStatus";
+export type { CleanupProgress } from "./generated/CleanupProgress";
+export type { Container } from "./generated/Container";
+export type { DevApp } from "./generated/DevApp";
+export type { DevKind } from "./generated/DevKind";
+export type { DevProcess } from "./generated/DevProcess";
+export type { DevReport } from "./generated/DevReport";
+export type { DockerInfo } from "./generated/DockerInfo";
+export type { DockerSpace } from "./generated/DockerSpace";
+export type { DockerState } from "./generated/DockerState";
+export type { Drive } from "./generated/Drive";
+export type { Excluded } from "./generated/Excluded";
+export type { FileItem } from "./generated/FileItem";
+export type { Finding } from "./generated/Finding";
+export type { Fix } from "./generated/Fix";
+export type { FixClass } from "./generated/FixClass";
+export type { FolderSize } from "./generated/FolderSize";
+export type { HandlerInfo } from "./generated/HandlerInfo";
+export type { HealthEvent } from "./generated/HealthEvent";
+export type { HealthKind } from "./generated/HealthKind";
+export type { HealthReport } from "./generated/HealthReport";
+export type { HistoryPoint } from "./generated/HistoryPoint";
+export type { ItemStatus } from "./generated/ItemStatus";
+export type { Location } from "./generated/Location";
+export type { LocationStatus } from "./generated/LocationStatus";
+export type { Media } from "./generated/Media";
+export type { Mode } from "./generated/Mode";
+export type { Operation } from "./generated/Operation";
+export type { OperationItem } from "./generated/OperationItem";
+export type { PowerMode } from "./generated/PowerMode";
+export type { PowerPlan } from "./generated/PowerPlan";
+export type { PowerState } from "./generated/PowerState";
+export type { Preview } from "./generated/Preview";
+export type { PreviewItem } from "./generated/PreviewItem";
+export type { ProcSample } from "./generated/ProcSample";
+export type { ProcessClass } from "./generated/ProcessClass";
+export type { ProcessInfo } from "./generated/ProcessInfo";
+export type { Reading } from "./generated/Reading";
+export type { Reason } from "./generated/Reason";
+export type { RunningInfo } from "./generated/RunningInfo";
+export type { Safety } from "./generated/Safety";
+export type { Sample } from "./generated/Sample";
+export type { Settings } from "./generated/Settings";
+export type { SettingsView } from "./generated/SettingsView";
+export type { Severity } from "./generated/Severity";
+export type { SignIn } from "./generated/SignIn";
+export type { SignatureInfo } from "./generated/SignatureInfo";
+export type { SignatureStatus } from "./generated/SignatureStatus";
+export type { StartupChange } from "./generated/StartupChange";
+export type { StartupItem } from "./generated/StartupItem";
+export type { StartupPreview } from "./generated/StartupPreview";
+export type { StartupReport } from "./generated/StartupReport";
+export type { StartupSource } from "./generated/StartupSource";
+export type { StartupTrigger } from "./generated/StartupTrigger";
+export type { StorageCategory } from "./generated/StorageCategory";
+export type { StorageKind } from "./generated/StorageKind";
+export type { StorageReport } from "./generated/StorageReport";
+export type { StorageStatus } from "./generated/StorageStatus";
+export type { Thresholds } from "./generated/Thresholds";
+export type { TrendPoint } from "./generated/TrendPoint";
+export type { VirtualDisk } from "./generated/VirtualDisk";
+export type { WindowsHealth } from "./generated/WindowsHealth";
+export type { WslDistro } from "./generated/WslDistro";
+export type { WslInfo } from "./generated/WslInfo";
 
-export interface HistoryPoint {
-  tsMs: number;
-  cpuPercent: number;
-  memUsedPercent: number;
-}
+// Names the interface uses for remediation types.
+export type { PreviewItem as CleanupFile } from "./generated/PreviewItem";
+export type { Preview as CleanupPreview } from "./generated/Preview";
+export type { Operation as CleanupOperation } from "./generated/Operation";
+export type { Reason as CleanupReason } from "./generated/Reason";
+export type { OperationItem as CleanupItem } from "./generated/OperationItem";
+export type { ChangeStatus as StartupChangeStatus } from "./generated/ChangeStatus";
+export type { ChangeReason as StartupChangeReason } from "./generated/ChangeReason";
 
-export interface ProcSample {
-  pid: number;
-  name: string;
-  cpuPercent: number;
-  memBytes: number;
-}
+import type { Reading } from "./generated/Reading";
 
-export interface Sample {
-  tsMs: number;
-  cpuPercent: number;
-  cpuFreqPercent: Reading;
-  cpuTempC: Reading;
-  memTotalBytes: number;
-  memAvailableBytes: number;
-  commitPercent: Reading;
-  hardFaultsPerSec: Reading;
-  diskActivePercent: Reading;
-  diskLatencyMs: Reading;
-  diskQueueLen: Reading;
-  systemFreePercent: Reading;
-  topProcs: ProcSample[];
-}
-
-export type Severity = "informational" | "low" | "moderate" | "high" | "critical";
-export type Category =
-  | "cpu" | "memory" | "storage" | "thermal" | "startup"
-  | "background" | "stability" | "drivers" | "power";
-export type FixClass = "safe" | "moderate" | "advanced" | "hardware";
-
-export interface Fix {
-  class: FixClass;
-  summary: string;
-  risk: string;
-  requiresAdmin: boolean;
-  requiresRestart: boolean;
-  reversible: boolean;
-  automated: boolean;
-}
-
-export interface Finding {
-  id: string;
-  category: Category;
-  title: string;
-  description: string;
-  evidence: string[];
-  hypothesis: string;
-  alternatives: string[];
-  confidence: number;
-  severity: Severity;
-  affectedProcesses: string[];
-  fixes: Fix[];
-  estimatedImpact: string;
-  verification: string;
-}
-
-export interface CategoryScore {
-  category: Category;
-  score: number | null;
-  weight: number;
-}
-
-export interface HealthReport {
-  overall: number | null;
-  categories: CategoryScore[];
-  findings: Finding[];
-  samplesAnalyzed: number;
-  windowSecs: number;
-  baselineSamples: number;
-  checksPending: boolean;
-}
-
-export type SignatureStatus =
-  | "trusted" | "untrusted" | "invalid" | "unsigned" | "pending" | "unavailable";
-
-export type ProcessClass =
-  | "essentialWindows" | "userApplication" | "backgroundApplication" | "thirdPartyService"
-  | "developmentTool" | "unknown" | "potentiallySuspicious";
-
-export interface ProcessInfo {
-  pid: number;
-  parentPid: number | null;
-  name: string;
-  exePath: string | null;
-  pathFromService: boolean;
-  signature: { status: SignatureStatus; publisher: string | null };
-  services: string[];
-  class: ProcessClass;
-  classReasons: string[];
-  cpuPercent: number;
-  memBytes: number;
-  diskReadBps: number;
-  diskWriteBps: number;
-  uptimeSecs: number;
-}
-
-export const readingValue = (r: Reading): number | null =>
-  r.state === "value" ? r.value : null;
-
-export interface Thresholds {
-  windowSecs: number;
-  minSamples: number;
-  sustainedFraction: number;
-  cpuHighPercent: number;
-  cpuThrottleFreqPercent: number;
-  cpuHotC: number;
-  memLowAvailablePercent: number;
-  hardFaultsHigh: number;
-  diskBusyPercent: number;
-  diskLatencyMs: number;
-  diskQueue: number;
-  freeSpaceLowPercent: number;
-  leakGrowthBytesPerMin: number;
-  vmMemoryPercent: number;
-  programCpuPercent: number;
-  signinSlowSecs: number;
-  startupItemsMany: number;
-  appCrashesMany: number;
-  reclaimableGb: number;
-  devServersMany: number;
-  virtualDiskLargeGb: number;
-}
-
-export interface Settings {
-  mode: Mode;
-  sampleIntervalSecs: number;
-  retentionDays: number;
-  thresholds: Thresholds;
-}
-
-export interface SettingsView {
-  settings: Settings;
-  defaults: Settings;
-  warning: string | null;
-  logFile: string | null;
-}
-
-export type StartupSource =
-  | "runKeyUser" | "runKeyMachine" | "startupFolderUser" | "startupFolderAllUsers" | "scheduledTask" | "service";
-export type StartupTrigger = "signIn" | "startUp" | "automatic" | "automaticDelayed";
-
-export interface StartupItem {
-  source: StartupSource;
-  trigger: StartupTrigger;
-  name: string;
-  command: string;
-  exePath: string | null;
-  enabled: boolean;
-  signature: { status: SignatureStatus; publisher: string | null };
-  microsoft: boolean;
-  running: { processes: number; memBytes: number | null } | null;
-}
-
-export interface StartupReport {
-  collectedMs: number;
-  items: StartupItem[];
-  signIns: { atMs: number; startupAfterMs: number | null }[];
-  boots: number[];
-  unexpectedShutdowns: number[];
-  problems: string[];
-}
-
-export type HealthKind =
-  | "appCrash" | "appHang" | "blueScreen" | "serviceFailedToStart" | "serviceCrashed" | "driverFailed"
-  | "hardwareError" | "diskError" | "fileSystemError" | "updateFailed" | "storeAppUpdateFailed";
-
-export interface HealthEvent {
-  kind: HealthKind;
-  timeMs: number;
-  subject: string;
-  detail: string;
-  resolved: boolean;
-}
-
-export interface WindowsHealth {
-  collectedMs: number;
-  events: HealthEvent[];
-  restartPending: boolean | null;
-  problems: string[];
-}
-
-export interface Drive {
-  mount: string;
-  fileSystem: string;
-  totalBytes: number;
-  freeBytes: number;
-  removable: boolean;
-  system: boolean;
-  media: "ssd" | "hdd" | "unknown";
-  bus: string | null;
-  model: string | null;
-}
-
-export type Safety = "safe" | "moderate" | "advanced" | "never";
-export type StorageKind =
-  | "tempFiles" | "recycleBin" | "crashReports" | "browserCaches" | "developerCaches"
-  | "windowsUpdateCache" | "previousWindows" | "virtualDisks" | "systemFiles" | "personalFiles";
-export type LocationStatus = "measured" | "partial" | "absent" | "needsAdministrator" | "incomplete";
-
-export interface FileItem {
-  path: string;
-  bytes: number;
-  modifiedMs: number | null;
-}
-
-export interface StorageCategory {
-  kind: StorageKind;
-  safety: Safety;
-  bytes: number;
-  reclaimableBytes: number;
-  reclaimableFiles: number;
-  locations: { path: string; bytes: number; files: number; status: LocationStatus }[];
-  preview: FileItem[];
-  advice: string;
-}
-
-export interface StorageReport {
-  startedMs: number;
-  finishedMs: number;
-  profilePath: string;
-  profileBytes: number;
-  filesScanned: number;
-  complete: boolean;
-  unreadableFolders: number;
-  categories: StorageCategory[];
-  folders: { path: string; bytes: number; depth: number }[];
-  largestFiles: FileItem[];
-}
-
-export interface StorageStatus {
-  running: boolean;
-  files: number;
-  bytes: number;
-  elapsedMs: number;
-  drives: Drive[];
-  last: StorageReport | null;
-}
-
-export type DockerState = "notInstalled" | "notRunning" | "running" | "unreachable";
-export type DevKind = "devServer" | "buildDaemon" | "database" | "runtime";
-
-export interface DevReport {
-  collectedMs: number;
-  wsl: {
-    distros: { name: string; version: number; default: boolean }[];
-    virtualDisks: { path: string; bytes: number; owner: string }[];
-    vmRunning: boolean;
-    vmMemoryBytes: number | null;
-    memoryLimit: string | null;
-    configFound: boolean;
-  };
-  docker: {
-    state: DockerState;
-    version: string | null;
-    detail: string | null;
-    space: {
-      images: number; imagesBytes: number; unusedImagesBytes: number; buildCacheBytes: number;
-      buildCacheReclaimable: number; volumes: number; volumesBytes: number; stoppedContainersBytes: number;
-    } | null;
-    containers: { name: string; image: string; state: string; status: string; writableBytes: number }[];
-  };
-  apps: { name: string; processes: number; memBytes: number }[];
-  processes: {
-    pid: number; name: string; kind: DevKind; tool: string | null; ports: number[];
-    memBytes: number; uptimeSecs: number; orphaned: boolean; command: string;
-  }[];
-  problems: string[];
-}
-
-export type Mode = "analyzeOnly" | "guided";
-
-export interface CleanupFile {
-  path: string;
-  bytes: number;
-  createdMs: number;
-  modifiedMs: number;
-}
-
-export interface CleanupPreview {
-  id: string;
-  handler: { id: string; title: string; changes: string; undoable: boolean; requiresAdmin: boolean };
-  expiresMs: number;
-  minAgeDays: number;
-  folder: string;
-  items: CleanupFile[];
-  totalBytes: number;
-  excluded: { tooNew: number; usedByPrograms: number; links: number; unreadable: number; overLimit: number };
-}
-
-export interface CleanupOperation {
-  id: number;
-  createdMs: number;
-  held: number;
-  heldBytes: number;
-  skipped: number;
-  restored: number;
-  deleted: number;
-  deletedBytes: number;
-}
-
-export type CleanupReason =
-  | "inUse" | "accessDenied" | "changed" | "missing" | "outsideFolder"
-  | "conflict" | "cancelled" | "interrupted" | "failed";
-
-export interface CleanupItem {
-  id: number;
-  operationId: number;
-  path: string;
-  bytes: number;
-  status: "pending" | "moved" | "skipped" | "restored" | "deleted";
-  reason: CleanupReason | null;
-}
-
-export interface StartupPreview {
-  handler: { id: string; title: string; changes: string; undoable: boolean; requiresAdmin: boolean };
-  source: StartupSource;
-  name: string;
-  /** The command, or the shortcut's path, that Windows would no longer start. */
-  details: string;
-  fingerprint: string;
-}
-
-export type StartupChangeStatus = "pending" | "turnedOff" | "turnedOn" | "failed";
-export type StartupChangeReason = "accessDenied" | "interrupted" | "notVerified" | "failed";
-
-export interface StartupChange {
-  id: number;
-  createdMs: number;
-  source: StartupSource;
-  name: string;
-  status: StartupChangeStatus;
-  reason: StartupChangeReason | null;
-}
+/** The value of a reading, or null when the sensor is unsupported or unavailable. */
+export const readingValue = (r: Reading): number | null => (r.state === "value" ? r.value : null);

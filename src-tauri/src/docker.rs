@@ -10,6 +10,7 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_RESPONSE: usize = 32 << 20;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct Container {
     pub name: String,
@@ -23,6 +24,7 @@ pub struct Container {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct DockerSpace {
     pub images: u64,

@@ -22,20 +22,46 @@
 - Peak memory cut from 141-145 MB to 109 MB by running WebView2 with `--disable-gpu` (docs/benchmarks.md).
 - Log warning when the page calls the backend while the window is minimized (callwatch.rs), so a recurrence
   of the unexplained minimized-CPU readings names its cause.
+- ESLint with React hook rules (`npm run lint`, clean). Frontend types generated from the Rust model by ts-rs
+  (63 types); before switching, all 45 hand-written types were checked against them and matched.
+- ARCHITECTURE.md (with the Windows interfaces used), SECURITY.md, CONTRIBUTING.md. The page's permissions were
+  narrowed to listening for events (the unused opener plugin removed); a release check confirmed plugin calls
+  are refused and the app's own commands still work.
+- Power: source, charge, battery saver, plan and Windows power mode every sample; battery capacity hourly; rules
+  `POWER-LIMITED-001` and `BATTERY-WEAR-001`; shown on the Dashboard. On this machine both apply: power mode
+  "Best power efficiency" while plugged in, and the battery at 48 % of design capacity (matches powercfg).
+- GPU: busiest engine (as Task Manager computes it) and dedicated memory, from the GPU Engine and GPU Adapter
+  Memory counters, every sample (all counters together take about 3.5 ms per read). Shown on the Dashboard; no rule
+  reads it yet.
+- History page: saved samples condensed on the backend to 240 buckets (average and peak); a full week of
+  20,160 samples takes 163 ms (synthetic data, release build).
+- Settings: clear saved history, with a confirmation naming the number of samples (checked again in the backend).
 - Fixed the test-process crash: releasing COM unloaded `urlmon.dll` after a shortcut was read (3 of 30 runs of a
   reproduction before, 0 of 60 after).
 - Idle targets met in docs/benchmarks.md (0.22% CPU, 122 MB private with Dashboard maximized).
 - Phase 3 (partial): rule engine including WSL memory, single-program CPU and
   historical baselines (docs/rules.md), confidence, health score, diagnostics page.
 
+## Plan (from 2026-12-17), executed in order
+1. ESLint configured and passing (`npm run lint`).
+2. Check that `src/api/types.ts` matches the Rust model.
+3. ARCHITECTURE.md, SECURITY.md, CONTRIBUTING.md.
+4. Battery and power plan collectors, and a rule.
+5. GPU utilization from Windows' GPU Engine counters.
+6. Performance history page.
+7. Settings: clear saved history.
+8. Startup impact per program.
+9. Browser and developer cache clean-up (plan first; owner approves before building).
+10. Before/after performance comparison for fixes.
+11. Administrator elevation helper (design first; owner approves before building).
+12. Installer; code signing needs the owner's certificate.
+13. Optional AI assistant (owner decides key, privacy and data shown before building).
+
 ## Not done yet
-- Phase 1-3 remainder: battery and power plan collectors; GPU; ESLint; generated TS types;
-  ARCHITECTURE.md and a Windows API document.
 - Verify the WSL rule on a machine actually running WSL.
 - Per-process resource history, GPU and network per process.
 - "Potentially unnecessary" classification (needs usage history).
-- Performance history page.
-- Settings still lacking: scan frequency, privacy controls (clear history), AI options, app resource limits.
+- Settings still lacking: scan frequency, AI options, app resource limits.
 - Adaptive sampling (slower when the window is hidden).
 - Phase 4: driver inventory and versions, SFC/DISM health.
 - Verify the Docker path against a running Docker Desktop (tested only against a fake engine).

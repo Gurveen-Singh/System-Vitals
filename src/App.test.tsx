@@ -11,6 +11,7 @@ vi.mock("./api/client", () => ({
 afterEach(cleanup);
 
 const PAGES: [string, string][] = [
+  ["History", "History"],
   ["Diagnostic Center", "Diagnostic Center"],
   ["Process Explorer", "Process Explorer"],
   ["Startup", "Startup"],

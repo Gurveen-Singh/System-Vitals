@@ -6,6 +6,7 @@ use crate::model::*;
 use serde::Serialize;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct VirtualDisk {
     pub path: String,
@@ -16,6 +17,7 @@ pub struct VirtualDisk {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct WslDistro {
     pub name: String,
@@ -24,6 +26,7 @@ pub struct WslDistro {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct WslInfo {
     pub distros: Vec<WslDistro>,
@@ -37,6 +40,7 @@ pub struct WslInfo {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub enum DockerState {
     NotInstalled,
@@ -47,6 +51,7 @@ pub enum DockerState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct DockerInfo {
     pub state: DockerState,
@@ -69,6 +74,7 @@ impl Default for DockerInfo {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub enum DevKind {
     /// A runtime listening on a TCP port: a development server.
@@ -81,6 +87,7 @@ pub enum DevKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct DevProcess {
     pub pid: u32,
@@ -99,6 +106,7 @@ pub struct DevProcess {
 
 /// Editors and container tools, summed per application.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct DevApp {
     pub name: String,
@@ -107,6 +115,7 @@ pub struct DevApp {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct DevReport {
     pub collected_ms: i64,

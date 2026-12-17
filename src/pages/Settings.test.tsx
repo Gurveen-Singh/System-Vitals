@@ -24,6 +24,8 @@ vi.mock("../api/client", () => ({
   api: {
     settings: async () => ({ settings: fixture, defaults: fixture, warning: null, logFile: "C:\\logs\\system-vitals.log" }),
     saveSettings: (s: SettingsData) => save(s),
+    savedSampleCount: async () => 10,
+    clearHistory: async () => 0,
   },
 }));
 

@@ -1,10 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { CleanupItem, CleanupOperation, CleanupPreview, DevReport, HealthReport, HistoryPoint, ProcessInfo, Sample, Settings, SettingsView, StartupChange, StartupPreview, StartupReport, StartupSource, StorageStatus, WindowsHealth } from "./types";
+import type { TrendPoint, BatteryHealth, CleanupItem, CleanupOperation, CleanupPreview, DevReport, HealthReport, HistoryPoint, ProcessInfo, Sample, Settings, SettingsView, StartupChange, StartupPreview, StartupReport, StartupSource, StorageStatus, WindowsHealth } from "./types";
 
 export const api = {
   currentSample: () => invoke<Sample>("current_sample"),
   history: (limit: number) => invoke<HistoryPoint[]>("history", { limit }),
   report: () => invoke<HealthReport>("analyze_now"),
+  trend: (hours: number) => invoke<TrendPoint[]>("trend", { hours }),
+  savedSampleCount: () => invoke<number>("saved_sample_count"),
+  clearHistory: (approvedSamples: number) => invoke<number>("clear_history", { approvedSamples }),
+  batteryHealth: () => invoke<BatteryHealth | null>("battery_health"),
   processes: () => invoke<ProcessInfo[]>("list_processes"),
   startup: (refresh: boolean) => invoke<StartupReport>("startup_report", { refresh }),
   windowsHealth: (refresh: boolean) => invoke<WindowsHealth>("windows_health", { refresh }),

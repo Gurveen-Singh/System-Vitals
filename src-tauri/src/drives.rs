@@ -4,6 +4,7 @@ use serde::Serialize;
 use sysinfo::Disks;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub enum Media {
     Ssd,
@@ -12,6 +13,7 @@ pub enum Media {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct Drive {
     /// e.g. "C:\"

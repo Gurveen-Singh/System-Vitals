@@ -4,6 +4,7 @@ use crate::signature::{SignatureInfo, SignatureStatus};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub enum ProcessClass {
     EssentialWindows,

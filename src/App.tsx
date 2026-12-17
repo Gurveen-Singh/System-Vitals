@@ -12,9 +12,11 @@ const Storage = lazy(() => import("./pages/Storage"));
 const Developer = lazy(() => import("./pages/Developer"));
 const Settings = lazy(() => import("./pages/Settings"));
 const Activity = lazy(() => import("./pages/Activity"));
+const History = lazy(() => import("./pages/History"));
 
 const NAV: { id: Page; label: string }[] = [
   { id: "dashboard", label: "Dashboard" },
+  { id: "history", label: "History" },
   { id: "diagnostics", label: "Diagnostic Center" },
   { id: "processes", label: "Process Explorer" },
   { id: "startup", label: "Startup" },
@@ -51,6 +53,7 @@ export default function App() {
       <main className="flex-1 overflow-auto p-6">
         <Suspense fallback={<p className="text-sm text-slate-500">Loading…</p>}>
           {page === "dashboard" && <Dashboard />}
+          {page === "history" && <History />}
           {page === "diagnostics" && <Diagnostics />}
           {page === "processes" && <Processes />}
           {page === "startup" && <Startup />}

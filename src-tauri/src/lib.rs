@@ -14,6 +14,8 @@ pub mod health_collect;
 pub mod logging;
 pub mod model;
 pub mod ownership;
+pub mod power;
+pub mod power_collect;
 pub mod process_rules;
 pub mod remediation;
 pub mod report_cache;
@@ -24,6 +26,7 @@ pub mod startup_collect;
 pub mod storage;
 pub mod storage_scan;
 pub mod store;
+pub mod trend;
 pub mod winreg;
 
 use baseline::Baseline;
@@ -76,11 +79,13 @@ struct AppState {
     dev: ReportCache<DevReport>,
     storage: StorageJob,
     /// Samples saved by earlier runs. Shown in history charts, never diagnosed.
-    earlier: Vec<Sample>,
+    earlier: RwLock<Vec<Sample>>,
     /// Samples collected by this run; the only input to the diagnostic engine.
     ring: Mutex<VecDeque<Sample>>,
     store: Mutex<Option<store::Store>>,
     baseline: RwLock<Arc<Baseline>>,
+    /// Battery capacity figures, read by the sampler at start and hourly.
+    battery: RwLock<Option<power::BatteryHealth>>,
     settings: RwLock<Settings>,
     settings_path: PathBuf,
     /// Set when a saved settings file could not be used.
@@ -91,6 +96,7 @@ struct AppState {
 }
 
 #[derive(serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 struct SettingsView {
     settings: Settings,
@@ -212,6 +218,7 @@ struct StorageJob {
 const STORAGE_SCAN_BUDGET: Duration = Duration::from_secs(120);
 
 #[derive(serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 struct StorageStatus {
     running: bool,
@@ -280,7 +287,8 @@ fn current_sample(state: tauri::State<'_, Shared>) -> Result<Sample, String> {
 fn history(state: tauri::State<'_, Shared>, limit: usize) -> Result<Vec<HistoryPoint>, String> {
     let limit = limit.clamp(1, RING_CAPACITY);
     let ring = state.ring.lock().map_err(|e| e.to_string())?;
-    Ok(last_n(&state.earlier, &ring, limit))
+    let earlier = state.earlier.read().map_err(|e| e.to_string())?;
+    Ok(last_n(&earlier, &ring, limit))
 }
 
 /// The newest `limit` samples of `earlier` followed by `live`.
@@ -425,6 +433,7 @@ fn execute_cleanup(
 }
 
 #[derive(serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 struct CleanupProgress {
     done: usize,
     total: usize,
@@ -513,6 +522,72 @@ fn turn_on_startup_item(state: tauri::State<'_, Shared>, id: i64) -> Result<Star
     state.engine()?.startup.turn_on(id)
 }
 
+/// Longest range the History page can ask for; retention may keep less.
+const TREND_MAX_HOURS: u32 = 24 * 31;
+const TREND_POINTS: usize = 240;
+
+/// Saved samples of the last `hours`, condensed to at most 240 points.
+#[tauri::command(async)]
+fn trend(state: tauri::State<'_, Shared>, hours: u32) -> Result<Vec<trend::TrendPoint>, String> {
+    let hours = hours.clamp(1, TREND_MAX_HOURS);
+    let to = now_ms() + 1;
+    let from = to - i64::from(hours) * 3_600_000;
+    let mut t = trend::Trend::new(from, to, TREND_POINTS);
+    let started = Instant::now();
+    {
+        let guard = state.store.lock().map_err(|e| e.to_string())?;
+        let store = guard
+            .as_ref()
+            .ok_or("History is not available (the database could not be opened).")?;
+        store
+            .for_each_between(from, to, |s| t.add(s))
+            .map_err(|e| e.to_string())?;
+    }
+    if started.elapsed() > SLOW_ANALYSIS {
+        log::warn!(
+            "history of {hours} h took {} ms",
+            started.elapsed().as_millis()
+        );
+    }
+    Ok(t.finish())
+}
+
+/// Number of saved samples, for the Settings page.
+#[tauri::command(async)]
+fn saved_sample_count(state: tauri::State<'_, Shared>) -> Result<i64, String> {
+    let guard = state.store.lock().map_err(|e| e.to_string())?;
+    let store = guard.as_ref().ok_or("History is not available.")?;
+    store.count().map_err(|e| e.to_string())
+}
+
+/// Deletes all saved samples, after the owner confirmed the number shown. Samples still in
+/// memory for the live diagnosis are kept and saved again from now on.
+#[tauri::command(async)]
+fn clear_history(state: tauri::State<'_, Shared>, approved_samples: i64) -> Result<usize, String> {
+    let removed = {
+        let guard = state.store.lock().map_err(|e| e.to_string())?;
+        let store = guard.as_ref().ok_or("History is not available.")?;
+        let count = store.count().map_err(|e| e.to_string())?;
+        if count != approved_samples {
+            return Err(format!(
+                "The number of saved samples changed ({count} now). Nothing was deleted; review it again."
+            ));
+        }
+        store.clear().map_err(|e| e.to_string())?
+    };
+    if let Ok(mut earlier) = state.earlier.write() {
+        earlier.clear();
+    }
+    rebuild_baseline(&state);
+    log::info!("saved history cleared ({removed} samples)");
+    Ok(removed)
+}
+
+#[tauri::command]
+fn battery_health(state: tauri::State<'_, Shared>) -> Option<power::BatteryHealth> {
+    state.battery.read().ok().and_then(|b| *b)
+}
+
 #[tauri::command(async)]
 fn analyze_now(state: tauri::State<'_, Shared>) -> Result<HealthReport, String> {
     let started = Instant::now();
@@ -528,6 +603,7 @@ fn analyze_now(state: tauri::State<'_, Shared>) -> Result<HealthReport, String> 
     let startup = state.startup.peek();
     let health = state.windows_health.peek();
     let dev = state.dev.peek();
+    let battery = state.battery.read().ok().and_then(|b| *b);
     refresh_reports_in_background(&state);
     let drives = drives::list();
     let storage = state
@@ -546,6 +622,7 @@ fn analyze_now(state: tauri::State<'_, Shared>) -> Result<HealthReport, String> 
             dev: dev.as_ref(),
             drives: Some(&drives),
             storage: storage.as_ref(),
+            battery: battery.as_ref(),
         },
     );
     let mut report = report;
@@ -613,7 +690,6 @@ fn watched<R: Runtime>(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
         // WebView2 keeps reporting the page as visible while the window is minimized, so
         // the frontend is told explicitly and can stop polling.
         .on_window_event(|window, event| {
@@ -656,10 +732,11 @@ pub fn run() {
                 windows_health: ReportCache::default(),
                 dev: ReportCache::default(),
                 storage: StorageJob::default(),
-                earlier,
+                earlier: RwLock::new(earlier),
                 ring: Mutex::new(VecDeque::new()),
                 store: Mutex::new(store),
                 baseline: RwLock::default(),
+                battery: RwLock::default(),
                 settings: RwLock::new(settings),
                 settings_path,
                 settings_warning: Mutex::new(warning),
@@ -679,6 +756,10 @@ pub fn run() {
             current_sample,
             history,
             analyze_now,
+            battery_health,
+            trend,
+            saved_sample_count,
+            clear_history,
             sync_window,
             startup_report,
             windows_health,
@@ -744,8 +825,17 @@ fn rebuild_baseline(state: &AppState) {
     }
 }
 
+/// Battery capacity changes over months; reading it hourly is plenty.
+fn read_battery(state: &AppState) {
+    let b = power_collect::battery_health();
+    if let Ok(mut current) = state.battery.write() {
+        *current = b;
+    }
+}
+
 fn sampler<R: Runtime>(state: Shared, app: tauri::AppHandle<R>) {
     rebuild_baseline(&state);
+    read_battery(&state);
     // Owned by this thread alone: nothing else may refresh it between samples.
     let mut collector = Collector::new();
     // CPU usage is a delta, so the first reading needs a preceding interval.
@@ -786,6 +876,7 @@ fn sampler<R: Runtime>(state: Shared, app: tauri::AppHandle<R>) {
                 prune(st, settings.retention_days);
             }
             rebuild_baseline(&state);
+            read_battery(&state);
         }
         std::thread::sleep(Duration::from_secs(settings.sample_interval_secs));
     }
@@ -812,6 +903,9 @@ mod tests {
             disk_queue_len: u,
             system_free_percent: u,
             top_procs: vec![],
+            power: None,
+            gpu_percent: Reading::Unavailable,
+            gpu_dedicated_bytes: Reading::Unavailable,
         }
     }
 

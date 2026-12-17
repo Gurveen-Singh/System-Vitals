@@ -77,10 +77,36 @@ impl Store {
         Ok(())
     }
 
+    /// Visits samples from `from_ms` (inclusive) to `to_ms` (exclusive), oldest first.
+    pub fn for_each_between(
+        &self,
+        from_ms: i64,
+        to_ms: i64,
+        mut visit: impl FnMut(&Sample),
+    ) -> rusqlite::Result<()> {
+        let mut st = self.conn.prepare(
+            "SELECT payload FROM samples WHERE ts_ms >= ?1 AND ts_ms < ?2 ORDER BY ts_ms",
+        )?;
+        let mut rows = st.query([from_ms, to_ms])?;
+        while let Some(row) = rows.next()? {
+            if let Ok(s) = serde_json::from_str::<Sample>(&row.get::<_, String>(0)?) {
+                visit(&s);
+            }
+        }
+        Ok(())
+    }
+
     /// Delete samples older than `cutoff_ms`; returns rows removed.
     pub fn prune(&self, cutoff_ms: i64) -> rusqlite::Result<usize> {
         self.conn
             .execute("DELETE FROM samples WHERE ts_ms < ?1", [cutoff_ms])
+    }
+
+    /// Deletes every saved sample and returns the space to the file system; returns rows removed.
+    pub fn clear(&self) -> rusqlite::Result<usize> {
+        let n = self.conn.execute("DELETE FROM samples", [])?;
+        self.conn.execute_batch("VACUUM")?;
+        Ok(n)
     }
 
     pub fn count(&self) -> rusqlite::Result<i64> {
@@ -92,6 +118,17 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clear_removes_every_sample() {
+        let st = Store::in_memory().unwrap();
+        for t in [1, 2, 3] {
+            st.insert(&s(t)).unwrap();
+        }
+        assert_eq!(st.clear().unwrap(), 3);
+        assert_eq!(st.count().unwrap(), 0);
+        assert!(st.recent(10).unwrap().is_empty());
+    }
     use crate::model::Reading;
 
     fn s(ts: i64) -> Sample {
@@ -109,6 +146,9 @@ mod tests {
             disk_queue_len: Reading::Unavailable,
             system_free_percent: Reading::Unavailable,
             top_procs: vec![],
+            power: None,
+            gpu_percent: Reading::Unavailable,
+            gpu_dedicated_bytes: Reading::Unavailable,
         }
     }
 

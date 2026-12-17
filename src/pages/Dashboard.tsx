@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { readingValue } from "../api/types";
 import { Metric, SeverityBadge } from "../components/Bits";
+import { powerSummary } from "../power";
 import { useUi } from "../store";
 
 // The charting library is large; load it only once there is something to draw.
@@ -16,6 +17,8 @@ export default function Dashboard() {
   const live = useQuery({ queryKey: ["sample"], queryFn: api.currentSample, refetchInterval: interval });
   const hist = useQuery({ queryKey: ["history"], queryFn: () => api.history(180), refetchInterval: Math.max(interval, 10000) });
   const report = useQuery({ queryKey: ["report"], queryFn: api.report, refetchInterval: 15000 });
+  // Battery capacity changes over months: read once per visit.
+  const battery = useQuery({ queryKey: ["battery"], queryFn: api.batteryHealth, staleTime: Infinity });
 
   const s = live.data;
   const memUsedPct = s && s.memTotalBytes ? 100 - (s.memAvailableBytes * 100) / s.memTotalBytes : null;
@@ -44,9 +47,15 @@ export default function Dashboard() {
         <Metric label="Disk latency" value={s ? readingValue(s.diskLatencyMs) : null} unit=" ms" />
         <Metric label="Pages read/s" value={s ? readingValue(s.hardFaultsPerSec) : null} unit="" note="Paging and mapped-file reads" />
         <Metric label="CPU clock" value={s ? readingValue(s.cpuFreqPercent) : null} note="% of nominal" />
+        <Metric label="GPU" value={s ? readingValue(s.gpuPercent) : null} note="Busiest engine" />
         <Metric label="CPU temp" value={s ? readingValue(s.cpuTempC) : null} unit=" °C" />
         <Metric label="System drive free" value={s ? readingValue(s.systemFreePercent) : null} />
       </section>
+      {s && (
+        <p aria-label="Power" className="text-sm text-slate-400">
+          {powerSummary(s.power, battery.data).join(" · ")}
+        </p>
+      )}
 
       <section className="rounded-lg border border-slate-800 bg-slate-900 p-4">
         <h3 className="mb-2 text-sm font-medium">CPU and memory (recent history)</h3>

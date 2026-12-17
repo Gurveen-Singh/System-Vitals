@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase", default)]
 pub struct Thresholds {
     /// How far back the "sustained" rules look.
@@ -161,6 +162,7 @@ fn run_rules_with(session: &[Sample], t: &Thresholds, baseline: Option<&Baseline
     out.extend(memory_growth(session, t));
     if window.len() >= t.min_samples {
         out.extend(process_rules::virtual_machine_memory(window, t));
+        out.extend(crate::power::findings(window, t));
         // A saturated processor already names its top consumers.
         let saturated = out
             .iter()
@@ -469,7 +471,7 @@ fn weight(c: Category) -> f64 {
         Category::Background => 0.08,
         Category::Stability => 0.10,
         Category::Drivers => 0.05,
-        Category::Power => 0.0,
+        Category::Power => 0.05,
     }
 }
 
@@ -505,8 +507,9 @@ pub fn score(
             Category::Thermal => w
                 .iter()
                 .any(|s| s.cpu_temp_c.value().is_some() || s.cpu_freq_percent.value().is_some()),
+            Category::Power => w.iter().any(|s| s.power.is_some()),
             c if extra.contains(&c) => true,
-            _ => false, // collectors arrive in later phases
+            _ => false,
         }
     };
     let penalty = |s: Severity| match s {
@@ -599,6 +602,7 @@ pub struct Context<'a> {
     pub drives: Option<&'a [Drive]>,
     pub storage: Option<&'a StorageReport>,
     pub dev: Option<&'a DevReport>,
+    pub battery: Option<&'a crate::power::BatteryHealth>,
 }
 
 /// Everything: sample rules, baseline comparison, and startup and stability findings.
@@ -627,6 +631,9 @@ pub fn analyze_all(w: &[Sample], t: &Thresholds, ctx: &Context) -> HealthReport 
         findings.extend(devenv::findings(d, t));
         extra.push(Category::Background);
     }
+    if let Some(b) = ctx.battery {
+        findings.extend(crate::power::battery_findings(b));
+    }
     findings.sort_by(|a, b| {
         b.severity
             .cmp(&a.severity)
@@ -644,7 +651,7 @@ pub fn analyze_all(w: &[Sample], t: &Thresholds, ctx: &Context) -> HealthReport 
 pub(crate) mod tests {
     use super::*;
 
-    fn base(i: i64) -> Sample {
+    pub(crate) fn base(i: i64) -> Sample {
         Sample {
             ts_ms: i * 5000,
             cpu_percent: 10.0,
@@ -659,6 +666,9 @@ pub(crate) mod tests {
             disk_queue_len: Reading::Value(0.1),
             system_free_percent: Reading::Value(50.0),
             top_procs: vec![],
+            power: None,
+            gpu_percent: Reading::Unavailable,
+            gpu_dedicated_bytes: Reading::Unavailable,
         }
     }
     pub(crate) fn win(n: i64, f: impl Fn(&mut Sample, i64)) -> Vec<Sample> {

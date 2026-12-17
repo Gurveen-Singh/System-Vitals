@@ -16,6 +16,7 @@ use sysinfo::{
 };
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct ProcessInfo {
     pub pid: u32,
@@ -123,7 +124,10 @@ impl Collector {
             disk_latency_ms: p.disk_latency,
             disk_queue_len: p.disk_queue,
             system_free_percent: self.system_free_percent(),
+            gpu_percent: p.gpu,
+            gpu_dedicated_bytes: p.gpu_dedicated_bytes,
             top_procs: procs,
+            power: crate::power_collect::power_state(),
         }
     }
 
@@ -295,6 +299,22 @@ fn per_second(bytes: u64, elapsed: Duration) -> u64 {
     (bytes as f64 / elapsed.as_secs_f64().max(0.001)) as u64
 }
 
+/// GPU busy percentage as Task Manager shows it: each engine's use summed over processes,
+/// then the busiest engine. Instances are named `pid_<n>_luid_<adapter>_phys_<n>_eng_<n>_engtype_<type>`.
+pub fn busiest_gpu_engine(items: &[(String, f64)]) -> Option<f64> {
+    let mut engines: std::collections::HashMap<&str, f64> = std::collections::HashMap::new();
+    for (name, v) in items {
+        if let Some((_, engine)) = name.split_once("_luid_") {
+            *engines.entry(engine).or_default() += v.max(0.0);
+        }
+    }
+    engines
+        .values()
+        .copied()
+        .reduce(f64::max)
+        .map(|v| v.min(100.0))
+}
+
 #[derive(Clone, Copy)]
 pub struct PdhValues {
     pub cpu_freq: Reading,
@@ -303,6 +323,8 @@ pub struct PdhValues {
     pub disk_active: Reading,
     pub disk_latency: Reading,
     pub disk_queue: Reading,
+    pub gpu: Reading,
+    pub gpu_dedicated_bytes: Reading,
 }
 
 impl Default for PdhValues {
@@ -315,6 +337,8 @@ impl Default for PdhValues {
             disk_active: u,
             disk_latency: u,
             disk_queue: u,
+            gpu: u,
+            gpu_dedicated_bytes: u,
         }
     }
 }
@@ -334,6 +358,10 @@ mod pdh {
         active: Option<PDH_HCOUNTER>,
         latency: Option<PDH_HCOUNTER>,
         queue: Option<PDH_HCOUNTER>,
+        /// Per process and engine; read as an array.
+        gpu: Option<PDH_HCOUNTER>,
+        /// Per adapter; summed.
+        gpu_memory: Option<PDH_HCOUNTER>,
     }
 
     fn wide(s: &str) -> Vec<u16> {
@@ -360,6 +388,8 @@ mod pdh {
                     active: add("\\PhysicalDisk(_Total)\\% Disk Time"),
                     latency: add("\\PhysicalDisk(_Total)\\Avg. Disk sec/Transfer"),
                     queue: add("\\PhysicalDisk(_Total)\\Current Disk Queue Length"),
+                    gpu: add("\\GPU Engine(*)\\Utilization Percentage"),
+                    gpu_memory: add("\\GPU Adapter Memory(*)\\Dedicated Usage"),
                 };
                 // Rate counters need a baseline collection.
                 let _ = PdhCollectQueryData(q);
@@ -382,6 +412,45 @@ mod pdh {
             }
         }
 
+        /// Every instance of a wildcard counter as (name, value).
+        fn array(&self, h: Option<PDH_HCOUNTER>) -> Option<Vec<(String, f64)>> {
+            let h = h?;
+            unsafe {
+                let (mut size, mut count) = (0u32, 0u32);
+                let r =
+                    PdhGetFormattedCounterArrayW(h, PDH_FMT_DOUBLE, &mut size, &mut count, None);
+                if r != PDH_MORE_DATA || size == 0 {
+                    return None;
+                }
+                // Items followed by their names, in one buffer; u64 keeps it aligned.
+                let mut buf = vec![0u64; (size as usize).div_ceil(8)];
+                let items = buf.as_mut_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>();
+                if PdhGetFormattedCounterArrayW(
+                    h,
+                    PDH_FMT_DOUBLE,
+                    &mut size,
+                    &mut count,
+                    Some(items),
+                ) != 0
+                {
+                    return None;
+                }
+                let items = std::slice::from_raw_parts(items, count as usize);
+                Some(
+                    items
+                        .iter()
+                        .filter(|i| i.FmtValue.CStatus == 0)
+                        .map(|i| {
+                            (
+                                i.szName.to_string().unwrap_or_default(),
+                                i.FmtValue.Anonymous.doubleValue,
+                            )
+                        })
+                        .collect(),
+                )
+            }
+        }
+
         pub fn read(&mut self) -> PdhValues {
             unsafe {
                 if PdhCollectQueryData(self.query) != 0 {
@@ -398,6 +467,16 @@ mod pdh {
                 },
                 disk_latency: self.get(self.latency, 1000.0),
                 disk_queue: self.get(self.queue, 1.0),
+                gpu: self
+                    .array(self.gpu)
+                    .and_then(|v| super::busiest_gpu_engine(&v))
+                    .map_or(Reading::Unavailable, Reading::Value),
+                gpu_dedicated_bytes: self
+                    .array(self.gpu_memory)
+                    .filter(|v| !v.is_empty())
+                    .map_or(Reading::Unavailable, |v| {
+                        Reading::Value(v.iter().map(|(_, b)| b).sum())
+                    }),
             }
         }
     }
@@ -414,6 +493,46 @@ mod pdh {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gpu_use_is_the_busiest_engine_summed_over_processes() {
+        let i = |pid: u32, eng: u32, ty: &str, v: f64| {
+            (
+                format!("pid_{pid}_luid_0x00000000_0x0000D1F6_phys_0_eng_{eng}_engtype_{ty}"),
+                v,
+            )
+        };
+        let items = [
+            i(10, 0, "3D", 20.0),
+            i(11, 0, "3D", 15.0),
+            i(10, 4, "VideoDecode", 30.0),
+            ("not a gpu instance".into(), 99.0),
+        ];
+        assert_eq!(busiest_gpu_engine(&items), Some(35.0));
+        assert_eq!(
+            busiest_gpu_engine(&[i(1, 0, "3D", 80.0), i(2, 0, "3D", 70.0)]),
+            Some(100.0)
+        );
+        assert_eq!(busiest_gpu_engine(&[]), None);
+    }
+
+    #[test]
+    #[ignore = "measures the cost of reading GPU counters"]
+    fn gpu_counter_cost() {
+        let mut c = pdh::Counters::open().unwrap();
+        std::thread::sleep(Duration::from_millis(1100));
+        let start = Instant::now();
+        let mut last = PdhValues::default();
+        for _ in 0..20 {
+            last = c.read();
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        let per_read = (start.elapsed() - Duration::from_millis(250 * 20)) / 20;
+        println!(
+            "per read (all counters): {per_read:?}; gpu {:?} dedicated {:?}",
+            last.gpu, last.gpu_dedicated_bytes
+        );
+    }
 
     /// Reads the real machine; asserts structural sanity only (values vary by host).
     #[test]

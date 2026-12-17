@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import type { Settings as SettingsData, SettingsView } from "../api/types";
+import ClearHistory from "../components/ClearHistory";
 import { fromDraft, SECTIONS, toDraft, type Draft } from "../settingsForm";
 
 export default function Settings() {
@@ -11,6 +12,7 @@ export default function Settings() {
       <h2 className="text-xl font-semibold">Settings</h2>
       {isError && <p role="alert" className="text-red-400">Could not load settings: {String(error)}</p>}
       {data && <Form view={data} />}
+      <ClearHistory />
     </div>
   );
 }

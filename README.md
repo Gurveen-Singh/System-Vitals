@@ -18,7 +18,9 @@ npm run tauri dev
 Checks: `cargo test --lib`, `cargo clippy --all-targets -- -D warnings` (in `src-tauri`), `npx tsc --noEmit`.
 
 ## What it does today
-- Live CPU, memory, disk activity/latency, paging, clock speed and free space (PDH counters + sysinfo).
+- Live CPU, memory, disk activity/latency, paging, clock speed, GPU use and free space (PDH counters + sysinfo).
+- History page: CPU (average and peak), memory, disk and GPU over the last hour, day or week, from saved samples.
+- Power: plugged in or on battery, charge, battery saver, power plan and Windows power mode; battery wear.
 - Process explorer (read-only): parent/child tree, publisher and signature, hosted services, and
   [classification with reasons](docs/process-classification.md).
 - Rule engine: sustained CPU, thermal throttling, memory pressure / insufficient RAM, disk latency, low disk space, memory growth,
@@ -37,6 +39,7 @@ Checks: `cargo test --lib`, `cargo clippy --all-targets -- -D warnings` (in `src
   second approval. Nothing is deleted without your approval ([docs/remediation.md](docs/remediation.md)).
 - Turn off one of your own startup programs (Guided mode): review, approve, and turn it back on from Activity or
   Task Manager. Nothing is uninstalled or deleted ([docs/remediation.md](docs/remediation.md)).
+- Settings: clear saved history (confirmation names how many samples).
 - Settings: sampling interval, retention and diagnostic thresholds, validated and applied without a restart.
 - Local history (7 days by default) in SQLite ([docs/schema.md](docs/schema.md)). No network access, no telemetry.
 

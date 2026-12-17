@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 
 /// A measurement that may be unavailable. Never fabricate unsupported sensors.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(tag = "state", content = "value", rename_all = "camelCase")]
 pub enum Reading {
     Value(f64),
@@ -11,6 +12,11 @@ pub enum Reading {
 }
 
 impl Reading {
+    /// For samples saved before a reading existed.
+    pub fn unavailable() -> Self {
+        Reading::Unavailable
+    }
+
     pub fn value(&self) -> Option<f64> {
         match self {
             Reading::Value(v) => Some(*v),
@@ -21,6 +27,7 @@ impl Reading {
 
 /// One normalized point-in-time sample of system-wide metrics.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct Sample {
     pub ts_ms: i64,
@@ -37,10 +44,21 @@ pub struct Sample {
     pub disk_latency_ms: Reading,
     pub disk_queue_len: Reading,
     pub system_free_percent: Reading,
+    /// Busiest GPU engine, percent (as Task Manager shows it).
+    #[serde(default = "Reading::unavailable")]
+    pub gpu_percent: Reading,
+    /// Dedicated GPU memory in use, all adapters.
+    #[serde(default = "Reading::unavailable")]
+    pub gpu_dedicated_bytes: Reading,
     pub top_procs: Vec<ProcSample>,
+    /// Power source, plan and mode. `None` when unreadable, and in samples saved before it
+    /// was collected.
+    #[serde(default)]
+    pub power: Option<crate::power::PowerState>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct ProcSample {
     pub pid: u32,
@@ -51,6 +69,7 @@ pub struct ProcSample {
 
 /// The few values the history chart draws; full samples are far larger.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryPoint {
     pub ts_ms: i64,
@@ -78,6 +97,7 @@ impl Sample {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub enum Severity {
     Informational,
@@ -88,6 +108,7 @@ pub enum Severity {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub enum Category {
     Cpu,
@@ -102,6 +123,7 @@ pub enum Category {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub enum FixClass {
     Safe,
@@ -111,6 +133,7 @@ pub enum FixClass {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct Fix {
     pub class: FixClass,
@@ -124,6 +147,7 @@ pub struct Fix {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct Finding {
     pub id: String,
@@ -143,6 +167,7 @@ pub struct Finding {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct CategoryScore {
     pub category: Category,
@@ -152,6 +177,7 @@ pub struct CategoryScore {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct HealthReport {
     pub overall: Option<f64>,

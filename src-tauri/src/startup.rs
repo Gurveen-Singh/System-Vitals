@@ -6,6 +6,7 @@ use crate::signature::SignatureInfo;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub enum StartupSource {
     RunKeyUser,
@@ -23,6 +24,7 @@ pub fn switch_is_on(data: Option<&[u8]>) -> bool {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub enum StartupTrigger {
     SignIn,
@@ -32,6 +34,7 @@ pub enum StartupTrigger {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct RunningInfo {
     pub processes: u32,
@@ -40,6 +43,7 @@ pub struct RunningInfo {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct StartupItem {
     pub source: StartupSource,
@@ -63,6 +67,7 @@ impl StartupItem {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct SignIn {
     pub at_ms: i64,
@@ -71,6 +76,7 @@ pub struct SignIn {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct StartupReport {
     pub collected_ms: i64,

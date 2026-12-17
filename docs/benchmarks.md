@@ -257,6 +257,20 @@ for its window contents (for example a taskbar preview), but that was **not show
 process at 0.57 % over 120 s; 0.41 % total) did not recur in 30 minutes, so they remain unexplained; neither this
 spike nor those are large enough to change the average (0.064 % over all launches, 0.04 % in the full benchmark).
 
+## After adding power, GPU, History and clear history (2026-12-17)
+
+Release build; power state and GPU counters are now read every sample (about 3.5 ms for all counters together).
+
+| Metric | Shown (Dashboard) | Minimized | Target |
+|---|---|---|---|
+| CPU, share of whole machine | 0.29 % | 0.06 % | < 1 % |
+| CPU, Rust process only | 0.07 % | 0.05 % | |
+| Private memory, median / max | 86 / 105 MB | 55 / 63 MB | < 150 MB |
+
+CPU is within the earlier range (0.27 % before these additions). Memory is lower than the 108 MB measured earlier
+the same day, with every process smaller, including the Rust process (9 MB against 15); that pattern suggests
+Windows trimmed working sets during this run rather than a saving from the change. One run.
+
 ## What changed between the runs
 - Polling stops while minimized. WebView2 kept `document.visibilityState` at "visible", so the backend now reports
   minimize and restore. Probe: 25 calls in 32 s before, none after.

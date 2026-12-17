@@ -19,6 +19,8 @@ All thresholds named below are configurable in Settings. "Sustained" means breac
 | `STAB-SHUTDOWN-001` | Any unexpected shutdown (Kernel-Power 41) in the last 30 days | Low; Moderate from 3 |
 | `STOR-HDD-001` | The system drive is a hard disk (see docs/storage.md) | Low; Moderate with measured disk strain |
 | `STOR-RECLAIM-001` | A storage scan found at least 5 GB reclaimable (1 GB when space is low) | Low; Moderate when space is low |
+| `POWER-LIMITED-001` | Plugged in, and battery saver, the Power saver plan or the "Best power efficiency" power mode is on, sustained over the analysis window | Moderate when the CPU is busy or its clock is low; Low otherwise |
+| `BATTERY-WEAR-001` | The battery's full-charge capacity is below 70 % of its design capacity (read hourly) | Low under 50 %, else Informational (wear affects battery life, not speed) |
 | `DEV-*` | WSL, Docker and development-process rules: see docs/developer.md | Low |
 | `HEALTH-CRASH-*` | One program crashed or froze at least 3 times in 30 days (configurable) | Moderate; High at 3 times the limit |
 | `HEALTH-BSOD-001` | Any blue screen (WER-SystemErrorReporting 1001) | High |
@@ -31,6 +33,17 @@ All thresholds named below are configurable in Settings. "Sustained" means breac
 
 The startup, stability and event-log rules use reports collected at most 10 minutes earlier (`startup_collect.rs`,
 `health_collect.rs`), not the sample window.
+
+## Power data (`power_collect.rs`)
+- Source, charge and battery saver: `GetSystemPowerStatus`, every sample.
+- Plan: `PowerGetActiveScheme`, every sample; the four built-in plans by GUID, anything else is "other".
+- Power mode (the Settings slider): `ActiveOverlayAcPowerScheme` / `ActiveOverlayDcPowerScheme` under
+  `HKLM\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes`, for the current source. Three GUIDs are known;
+  others are "other" and never trigger the rule.
+- Battery capacity: `IOCTL_BATTERY_QUERY_INFORMATION` on the battery device, at start and hourly. Checked on this
+  machine against `powercfg /batteryreport` (same design and full-charge figures). Some batteries report relative
+  units instead of mWh; the percentage is still right.
+- Samples saved before power was collected have no power data and never trigger the rule.
 
 ## Startup data (`startup_collect.rs`)
 - Sources: Run keys (user, machine, 32-bit machine), Startup folders (user, all users), scheduled tasks with a
