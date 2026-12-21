@@ -18,13 +18,13 @@ const preview: CleanupPreview = {
   excluded: { tooNew: 5, usedByPrograms: 0, links: 0, unreadable: 0, overLimit: 0 },
 };
 const operation: CleanupOperation = {
-  id: 3, createdMs: 0, held: 2, heldBytes: 2048, skipped: 0, restored: 0, deleted: 0, deletedBytes: 0,
+  id: 3, createdMs: 0, handler: "oldTempFiles", held: 2, heldBytes: 2048, skipped: 0, restored: 0, deleted: 0, deletedBytes: 0,
 };
 const execute = vi.fn(async (_id: string) => ({ ...operation, held: 1, heldBytes: 1024 }));
 const restore = vi.fn(async (_op: number) => operation);
 const remove = vi.fn(async (_op: number, _files: number) => operation);
 const startupChange: StartupChange = {
-  id: 7, createdMs: 0, source: "runKeyUser", name: "Chat app", status: "turnedOff", reason: null,
+  id: 7, createdMs: 0, source: "runKeyUser", name: "Chat app", status: "turnedOff", reason: null, before: null,
 };
 const turnOn = vi.fn(async (_id: number) => ({ ...startupChange, status: "turnedOn" as const }));
 vi.mock("../api/client", () => ({

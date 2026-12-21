@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import type { Drive, LocationStatus, Safety, StorageCategory, StorageKind, StorageReport } from "../api/types";
 import { fmtBytes } from "../components/Bits";
+import CacheCleanup from "../components/CacheCleanup";
 import Cleanup from "../components/Cleanup";
 
 const KIND: Record<StorageKind, string> = {
@@ -98,6 +99,7 @@ export default function Storage() {
         </p>
       )}
       <Cleanup />
+      <CacheCleanup />
       {s?.last && <Report r={s.last} />}
     </div>
   );

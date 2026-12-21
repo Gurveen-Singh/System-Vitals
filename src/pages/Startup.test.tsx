@@ -20,7 +20,7 @@ const item = (over: Partial<StartupItem> & { name: string }): StartupItem => ({
 const report: StartupReport = {
   collectedMs: Date.UTC(2026, 11, 10, 12),
   items: [
-    item({ name: "Chat app", running: { processes: 2, memBytes: 200 * 1048576 } }),
+    item({ name: "Chat app", running: { processes: 2, memBytes: 200 * 1048576, cpuSeconds: 95, avgCpuPercent: 1.25, readBytes: 0, startedMs: Date.UTC(2026, 11, 10, 9) } }),
     item({ name: "Old helper", enabled: false }),
     item({ name: "OneDrive", microsoft: true, signature: { status: "trusted", publisher: "Microsoft Corporation" } }),
     item({ name: "Vendor service", source: "service", trigger: "automatic" }),
@@ -38,7 +38,7 @@ const report: StartupReport = {
 
 let mode: Mode = "guided";
 const turnOff = vi.fn(async (_source: string, _name: string, _fingerprint: string): Promise<StartupChange> => ({
-  id: 1, createdMs: 0, source: "runKeyUser", name: "Chat app", status: "turnedOff", reason: null,
+  id: 1, createdMs: 0, source: "runKeyUser", name: "Chat app", status: "turnedOff", reason: null, before: null,
 }));
 vi.mock("../api/client", () => ({
   api: {
@@ -72,7 +72,8 @@ it("summarises sign-in time, counts and unreadable sources", async () => {
 it("hides Microsoft items and services until asked", async () => {
   show();
   expect(await screen.findByText("Chat app")).toBeTruthy();
-  expect(screen.getByText("Yes, 200.0 MB")).toBeTruthy();
+  expect(screen.getByText("Yes, 200.0 MB, 1.3% CPU on average")).toBeTruthy();
+  expect(screen.getByText(/95 s CPU time since/)).toBeTruthy();
   expect(screen.queryByText("OneDrive")).toBeNull();
   expect(screen.queryByText("Vendor service")).toBeNull();
   fireEvent.click(screen.getByLabelText("Show Microsoft items"));

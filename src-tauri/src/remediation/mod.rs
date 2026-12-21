@@ -1,6 +1,7 @@
 //! Fixes that change the system. Every change needs the owner's approval of that specific
 //! action: moving files needs an approved preview, and deleting held files needs a second
 //! approval naming how many. Nothing is purged automatically. No commands are run.
+pub mod caches;
 mod files;
 mod journal;
 mod startup_items;
@@ -8,9 +9,12 @@ mod startup_items;
 #[cfg(test)]
 mod tests;
 
-pub use files::{known_temp_dir, running_executables, time_ms as files_time_ms};
+pub use files::{
+    known_local_app_data, known_temp_dir, running_executables, time_ms as files_time_ms,
+};
 pub use startup_items::{
-    ChangeStatus, Locations, STARTUP_ITEM_OFF, StartupChange, StartupChanges, StartupPreview,
+    ChangeStatus, Locations, STARTUP_ITEM_OFF, StartupBefore, StartupChange, StartupChanges,
+    StartupPreview,
 };
 
 use crate::settings::Mode;
@@ -48,6 +52,52 @@ pub const OLD_TEMP_FILES: HandlerInfo = HandlerInfo {
     undoable: true,
     requires_admin: false,
 };
+
+const CACHES_HANDLER: &str = "caches";
+/// Package caches hold tens of thousands of small files.
+const CACHE_MAX_ITEMS: usize = 200_000;
+
+pub const CACHES: HandlerInfo = HandlerInfo {
+    id: CACHES_HANDLER,
+    title: "Move browser and package caches to a holding folder",
+    changes: "Moves the cached files of the selected caches. The programs download or rebuild them when needed. Cookies, history, passwords and other browser data are not touched. No space is freed until you delete the held files for good.",
+    undoable: true,
+    requires_admin: false,
+};
+
+/// One cache in a review, with totals; the file list stays in the backend.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct CacheEntry {
+    pub id: String,
+    pub program: String,
+    pub label: String,
+    pub path: String,
+    pub files: u64,
+    pub bytes: u64,
+    /// Its program is running, so it cannot be selected.
+    pub program_running: bool,
+    pub links: u64,
+    pub unreadable: u64,
+    pub over_limit: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct CachePreview {
+    pub id: String,
+    pub handler: HandlerInfo,
+    pub expires_ms: i64,
+    pub caches: Vec<CacheEntry>,
+}
+
+/// A cache review with the exact files that may be moved.
+struct CacheReview {
+    preview: CachePreview,
+    files: Vec<(caches::CacheLocation, Vec<PreviewItem>)>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
@@ -125,6 +175,8 @@ pub struct OperationItem {
     pub status: ItemStatus,
     /// Why it was skipped, or why the last restore or delete did not happen.
     pub reason: Option<Reason>,
+    /// The folder it came from; restore never goes outside it. `None`: the temporary folder.
+    pub root: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -133,6 +185,8 @@ pub struct OperationItem {
 pub struct Operation {
     pub id: i64,
     pub created_ms: i64,
+    /// Which fix made it: `oldTempFiles` or `caches`.
+    pub handler: String,
     pub held: u64,
     pub held_bytes: u64,
     pub skipped: u64,
@@ -178,6 +232,7 @@ pub struct Engine {
     holding: PathBuf,
     root: PathBuf,
     preview: Mutex<Option<Preview>>,
+    cache_review: Mutex<Option<CacheReview>>,
     /// Held while any change is being made: one at a time.
     busy: Mutex<()>,
     pub progress: Progress,
@@ -217,6 +272,7 @@ impl Engine {
             holding,
             root,
             preview: Mutex::new(None),
+            cache_review: Mutex::new(None),
             busy: Mutex::new(()),
             progress: Progress::default(),
             startup,
@@ -308,7 +364,7 @@ impl Engine {
         let root_final = files::folder_final_path(&self.root)
             .map_err(|_| "The temporary folder could not be opened")?;
         let operation = lock(&self.journal)
-            .begin(now_ms, HANDLER, &preview.items)
+            .begin(now_ms, HANDLER, &preview.items, &[])
             .map_err(db)?;
         let records = lock(&self.journal).items(operation).map_err(db)?;
         let dir = self.operation_dir(operation);
@@ -383,12 +439,18 @@ impl Engine {
             .items(operation)?
             .iter()
             .filter(|i| i.status == ItemStatus::Moved)
-            .map(
-                |i| match files::restore(&self.held_path(i), Path::new(&i.path), &self.root) {
+            .map(|i| {
+                match files::restore(
+                    &self.held_path(i),
+                    Path::new(&i.path),
+                    &i.root
+                        .as_ref()
+                        .map_or_else(|| self.root.clone(), PathBuf::from),
+                ) {
                     Ok(()) => (i.id, ItemStatus::Restored, None),
                     Err(reason) => (i.id, ItemStatus::Moved, Some(reason)),
-                },
-            )
+                }
+            })
             .collect();
         lock(&self.journal).update(&changes).map_err(db)?;
         let done = self.operation(operation)?;
@@ -436,6 +498,159 @@ impl Engine {
             "held files deleted: {} deleted, {} still held",
             done.deleted,
             done.held
+        );
+        Ok(done)
+    }
+
+    /// Lists the caches that exist and what each holds. Changes nothing.
+    pub fn preview_caches(
+        &self,
+        now_ms: i64,
+        locations: Vec<caches::CacheLocation>,
+        processes: &[(String, String)],
+    ) -> Result<CachePreview, String> {
+        let mut entries = Vec::new();
+        let mut files = Vec::new();
+        for loc in locations {
+            // No age limit: the program being closed is the safety condition for caches.
+            let found = files::find(&loc.path, i64::MAX, &[], CACHE_MAX_ITEMS);
+            entries.push(CacheEntry {
+                id: loc.id.clone(),
+                program: loc.program.name().into(),
+                label: loc.label.clone(),
+                path: loc.path.to_string_lossy().into_owned(),
+                files: found.items.len() as u64,
+                bytes: found.items.iter().map(|i| i.bytes).sum(),
+                program_running: loc.program.is_running(processes),
+                links: found.excluded.links,
+                unreadable: found.excluded.unreadable,
+                over_limit: found.excluded.over_limit,
+            });
+            files.push((loc, found.items));
+        }
+        let preview = CachePreview {
+            id: format!("c{now_ms:x}-{:x}", files.len()),
+            handler: CACHES,
+            expires_ms: now_ms + PREVIEW_VALID_MS,
+            caches: entries,
+        };
+        *lock(&self.cache_review) = Some(CacheReview {
+            preview: preview.clone(),
+            files,
+        });
+        Ok(preview)
+    }
+
+    /// Moves exactly the files listed for the selected caches of an approved review.
+    pub fn execute_caches(
+        &self,
+        preview_id: &str,
+        selected: &[String],
+        now_ms: i64,
+        mode: Mode,
+        processes: &[(String, String)],
+    ) -> Result<Operation, String> {
+        require_guided(mode)?;
+        let _busy = self
+            .busy
+            .try_lock()
+            .map_err(|_| "Another clean-up action is running")?;
+        let review = {
+            let mut slot = lock(&self.cache_review);
+            match slot.as_ref() {
+                Some(r) if r.preview.id == preview_id && now_ms <= r.preview.expires_ms => {
+                    slot.take().expect("checked above")
+                }
+                Some(r) if r.preview.id == preview_id => {
+                    return Err(
+                        "This list is more than 10 minutes old. Review the caches again.".into(),
+                    );
+                }
+                _ => return Err("This list is no longer current. Review the caches again.".into()),
+            }
+        };
+        if selected.is_empty() {
+            return Err("No cache was selected.".into());
+        }
+        let mut chosen = Vec::new();
+        for id in selected {
+            let Some((loc, items)) = review.files.iter().find(|(l, _)| &l.id == id) else {
+                return Err(
+                    "A selected cache was not in the list you reviewed. Nothing was moved.".into(),
+                );
+            };
+            // Checked again now: a browser opened since the review must not lose files in use.
+            if loc.program.is_running(processes) {
+                return Err(format!(
+                    "{} is running. Close it and review again; nothing was moved.",
+                    loc.program.name()
+                ));
+            }
+            let root_final = files::folder_final_path(&loc.path).map_err(|_| {
+                format!(
+                    "The {} cache could not be opened. Nothing was moved.",
+                    loc.program.name()
+                )
+            })?;
+            chosen.push((loc, items, root_final));
+        }
+        let items: Vec<PreviewItem> = chosen
+            .iter()
+            .flat_map(|(_, i, _)| i.iter().cloned())
+            .collect();
+        if items.is_empty() {
+            return Err("The selected caches are empty.".into());
+        }
+        let roots: Vec<Option<String>> = chosen
+            .iter()
+            .flat_map(|(l, i, _)| {
+                std::iter::repeat_n(Some(l.path.to_string_lossy().into_owned()), i.len())
+            })
+            .collect();
+        let finals: Vec<&str> = chosen
+            .iter()
+            .flat_map(|(_, i, f)| std::iter::repeat_n(f.as_str(), i.len()))
+            .collect();
+        let operation = lock(&self.journal)
+            .begin(now_ms, CACHES_HANDLER, &items, &roots)
+            .map_err(db)?;
+        let records = lock(&self.journal).items(operation).map_err(db)?;
+        let dir = self.operation_dir(operation);
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("could not create the holding folder: {e}"))?;
+        let manifest: Vec<_> = records.iter().zip(&items).map(|(r, i)| (r.id, i)).collect();
+        std::fs::write(
+            dir.join("manifest.json"),
+            serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| format!("could not write the list of held files: {e}"))?;
+
+        self.progress.total.store(records.len(), Ordering::Relaxed);
+        self.progress.done.store(0, Ordering::Relaxed);
+        let mut changes = Vec::with_capacity(SAVE_EVERY);
+        for ((record, item), root_final) in records.iter().zip(&items).zip(&finals) {
+            let outcome = if self.progress.cancel.load(Ordering::Relaxed) {
+                Err(Reason::Cancelled)
+            } else {
+                files::move_to_holding(item, root_final, i64::MAX, &self.held_path(record))
+            };
+            changes.push(match outcome {
+                Ok(()) => (record.id, ItemStatus::Moved, None),
+                Err(reason) => (record.id, ItemStatus::Skipped, Some(reason)),
+            });
+            self.progress.done.fetch_add(1, Ordering::Relaxed);
+            if changes.len() >= SAVE_EVERY {
+                lock(&self.journal).update(&changes).map_err(db)?;
+                changes.clear();
+            }
+        }
+        lock(&self.journal).update(&changes).map_err(db)?;
+        let done = self.operation(operation)?;
+        log::info!(
+            "cache clean-up finished: {} caches, {} files held, {} skipped",
+            chosen.len(),
+            done.held,
+            done.skipped
         );
         Ok(done)
     }

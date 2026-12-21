@@ -401,3 +401,268 @@ fn the_temp_folder_comes_from_windows_not_from_variables() {
     assert!(dir.ends_with("Temp"), "{dir:?}");
     assert!(dir.to_string_lossy().contains("AppData"), "{dir:?}");
 }
+
+// --- Browser and package caches -------------------------------------------------------------
+
+/// A fake local app data folder with a Chrome profile (cache and other data) and an npm cache.
+fn cache_fixture(name: &str) -> Fixture {
+    let f = Fixture::new(name);
+    f.file(
+        "local/Google/Chrome/User Data/Default/Cache/Cache_Data/f_000001",
+        "cached page",
+        0,
+        0,
+    );
+    f.file(
+        "local/Google/Chrome/User Data/Default/Code Cache/js/abc",
+        "compiled",
+        0,
+        0,
+    );
+    f.file(
+        "local/Google/Chrome/User Data/Default/Cookies",
+        "sign-ins",
+        0,
+        0,
+    );
+    f.file(
+        "local/Google/Chrome/User Data/Default/Local Storage/leveldb/000003.log",
+        "site data",
+        0,
+        0,
+    );
+    f.file(
+        "local/Google/Chrome/User Data/System Profile/Cache/x",
+        "not a user profile",
+        0,
+        0,
+    );
+    f.file(
+        "local/npm-cache/_cacache/content-v2/sha512/aa/bb",
+        "package tarball",
+        0,
+        0,
+    );
+    f
+}
+
+fn locations(f: &Fixture) -> Vec<caches::CacheLocation> {
+    caches::locations(&f.path("local"))
+}
+
+fn cache_id(p: &CachePreview, program: &str, label_part: &str) -> String {
+    p.caches
+        .iter()
+        .find(|c| c.program == program && c.label.contains(label_part))
+        .unwrap_or_else(|| panic!("{program} {label_part} in {:?}", p.caches))
+        .id
+        .clone()
+}
+
+#[test]
+fn only_cache_folders_of_real_profiles_are_listed() {
+    let f = cache_fixture("cache-list");
+    let labels: Vec<String> = locations(&f)
+        .iter()
+        .map(|l| format!("{} {}", l.program.name(), l.label))
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "Chrome Default profile, Cache",
+            "Chrome Default profile, Code Cache",
+            "npm Package cache"
+        ]
+    );
+}
+
+#[test]
+fn selected_caches_move_and_other_browser_data_stays() {
+    let f = cache_fixture("cache-move");
+    let engine = f.engine();
+    let p = engine.preview_caches(now(), locations(&f), &[]).unwrap();
+    let chrome = cache_id(&p, "Chrome", "Cache");
+    let entry = p.caches.iter().find(|c| c.id == chrome).unwrap();
+    assert_eq!((entry.files, entry.bytes), (1, 11));
+    let op = engine
+        .execute_caches(
+            &p.id,
+            std::slice::from_ref(&chrome),
+            now(),
+            Mode::Guided,
+            &[],
+        )
+        .unwrap();
+    assert_eq!((op.held, op.skipped, op.handler.as_str()), (1, 0, "caches"));
+    assert!(
+        !f.path("local/Google/Chrome/User Data/Default/Cache/Cache_Data/f_000001")
+            .exists()
+    );
+    // Not selected, or not a cache: untouched.
+    for kept in [
+        "local/Google/Chrome/User Data/Default/Code Cache/js/abc",
+        "local/Google/Chrome/User Data/Default/Cookies",
+        "local/Google/Chrome/User Data/Default/Local Storage/leveldb/000003.log",
+        "local/npm-cache/_cacache/content-v2/sha512/aa/bb",
+    ] {
+        assert!(f.path(kept).exists(), "{kept}");
+    }
+    // Restore goes back into the cache folder it came from.
+    engine.restore(op.id).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(
+            f.path("local/Google/Chrome/User Data/Default/Cache/Cache_Data/f_000001")
+        )
+        .unwrap(),
+        "cached page"
+    );
+}
+
+#[test]
+fn a_running_program_blocks_its_cache_and_nothing_moves() {
+    let f = cache_fixture("cache-running");
+    let engine = f.engine();
+    let chrome_running = [("chrome.exe".to_string(), String::new())];
+    let p = engine
+        .preview_caches(now(), locations(&f), &chrome_running)
+        .unwrap();
+    let chrome = cache_id(&p, "Chrome", "Cache");
+    assert!(
+        p.caches
+            .iter()
+            .find(|c| c.id == chrome)
+            .unwrap()
+            .program_running
+    );
+    assert!(
+        !p.caches
+            .iter()
+            .find(|c| c.program == "npm")
+            .unwrap()
+            .program_running
+    );
+    // Chrome was closed for the review but opened before approval: still refused.
+    let p = engine.preview_caches(now(), locations(&f), &[]).unwrap();
+    let chrome = cache_id(&p, "Chrome", "Cache");
+    let e = engine
+        .execute_caches(&p.id, &[chrome], now(), Mode::Guided, &chrome_running)
+        .unwrap_err();
+    assert!(e.contains("Chrome is running"), "{e}");
+    assert!(engine.operations().unwrap().is_empty());
+    assert!(
+        f.path("local/Google/Chrome/User Data/Default/Cache/Cache_Data/f_000001")
+            .exists()
+    );
+}
+
+#[test]
+fn package_tools_are_recognised_by_their_command_line() {
+    let p = |name: &str, cmd: &str| vec![(name.to_string(), cmd.to_string())];
+    use caches::Program::*;
+    assert!(Npm.is_running(&p(
+        "node.exe",
+        r"node c:\nodejs\node_modules\npm\bin\npm-cli.js install"
+    )));
+    assert!(!Npm.is_running(&p("node.exe", r"node node_modules\vite\bin\vite.js")));
+    assert!(Pip.is_running(&p("python.exe", "python -m pip install x")));
+    assert!(Pip.is_running(&p("pip.exe", "")));
+    assert!(!Pip.is_running(&p("python.exe", "python app.py")));
+    assert!(Yarn.is_running(&p("node.exe", r"node c:\yarn\bin\yarn.js")));
+    assert!(!Edge.is_running(&p("msedgewebview2.exe", "")));
+}
+
+#[test]
+fn cache_approval_rules() {
+    let f = cache_fixture("cache-rules");
+    let engine = f.engine();
+    let p = engine.preview_caches(now(), locations(&f), &[]).unwrap();
+    let npm = cache_id(&p, "npm", "Package");
+    let e = engine
+        .execute_caches(
+            &p.id,
+            std::slice::from_ref(&npm),
+            now(),
+            Mode::AnalyzeOnly,
+            &[],
+        )
+        .unwrap_err();
+    assert!(e.contains("Analyze Only"));
+    // Unknown cache, empty selection, stale list.
+    let p = engine.preview_caches(now(), locations(&f), &[]).unwrap();
+    assert!(
+        engine
+            .execute_caches(
+                &p.id,
+                &["npm:c:\\elsewhere".into()],
+                now(),
+                Mode::Guided,
+                &[]
+            )
+            .is_err()
+    );
+    let p = engine.preview_caches(now(), locations(&f), &[]).unwrap();
+    assert!(
+        engine
+            .execute_caches(&p.id, &[], now(), Mode::Guided, &[])
+            .is_err()
+    );
+    let p = engine.preview_caches(now(), locations(&f), &[]).unwrap();
+    let late = now() + PREVIEW_VALID_MS + 1;
+    assert!(
+        engine
+            .execute_caches(&p.id, std::slice::from_ref(&npm), late, Mode::Guided, &[])
+            .is_err()
+    );
+    assert!(engine.operations().unwrap().is_empty());
+    assert!(
+        f.path("local/npm-cache/_cacache/content-v2/sha512/aa/bb")
+            .exists()
+    );
+}
+
+#[test]
+fn cache_files_added_or_changed_after_review_are_not_moved() {
+    let f = cache_fixture("cache-changed");
+    let engine = f.engine();
+    let p = engine.preview_caches(now(), locations(&f), &[]).unwrap();
+    let npm = cache_id(&p, "npm", "Package");
+    let added = f.file("local/npm-cache/_cacache/new-after-review", "new", 0, 0);
+    std::fs::write(
+        f.path("local/npm-cache/_cacache/content-v2/sha512/aa/bb"),
+        "rewritten, longer",
+    )
+    .unwrap();
+    let op = engine
+        .execute_caches(&p.id, &[npm], now(), Mode::Guided, &[])
+        .unwrap();
+    assert_eq!((op.held, op.skipped), (0, 1));
+    assert!(added.exists());
+    assert_eq!(reasons(&engine, op.id)[0].1, Some(Reason::Changed));
+}
+
+#[test]
+fn links_inside_a_cache_are_not_followed() {
+    let f = cache_fixture("cache-link");
+    let outside = f.old("outside/precious.txt", "keep me");
+    f.junction("local/npm-cache/_cacache/escape", "outside");
+    let engine = f.engine();
+    let p = engine.preview_caches(now(), locations(&f), &[]).unwrap();
+    let npm = p.caches.iter().find(|c| c.program == "npm").unwrap();
+    assert_eq!((npm.files, npm.links), (1, 1));
+    let op = engine
+        .execute_caches(
+            &p.id,
+            std::slice::from_ref(&npm.id),
+            now(),
+            Mode::Guided,
+            &[],
+        )
+        .unwrap();
+    assert_eq!(op.held, 1);
+    assert!(outside.exists());
+    // Deleting for good needs the exact count, as for temp files.
+    assert!(engine.delete_held(op.id, 2, Mode::Guided).is_err());
+    let gone = engine.delete_held(op.id, 1, Mode::Guided).unwrap();
+    assert_eq!(gone.deleted, 1);
+    assert!(outside.exists());
+}

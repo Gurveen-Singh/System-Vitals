@@ -11,6 +11,7 @@ approves that specific action:
 |---|---|---|
 | Move old temporary files to a holding folder | the signed-in user's temp folder; files created **and** modified 15+ days ago | restore |
 | Delete held files for good | files of one recorded clean-up; a second approval naming the count | none (deliberately separate) |
+| Move browser and package caches to a holding folder | cache folders of closed browsers and of npm, pip and Yarn | restore |
 | Turn a startup program off | one per-user `StartupApproved` value (Task Manager's switch) | turn back on; earlier value restored exactly |
 
 Everything else is read-only. The app also deletes its own old samples and log files (retention), and all of its

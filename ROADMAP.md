@@ -36,6 +36,13 @@
 - History page: saved samples condensed on the backend to 240 buckets (average and peak); a full week of
   20,160 samples takes 163 ms (synthetic data, release build).
 - Settings: clear saved history, with a confirmation naming the number of samples (checked again in the backend).
+- Startup page: each running startup program's memory, CPU time, average processor share and start time; rule
+  `STARTUP-HEAVY-001` names heavy third-party ones and points to turning them off. Services running as SYSTEM
+  cannot be measured without administrator rights and say so.
+- Clean-up of browser (Chrome, Edge, Brave, Firefox) and package (npm, pip, Yarn) caches, approved with the
+  owner's three choices: no age limit while the program is closed, the two-step holding flow, that scope.
+- Before/after for startup changes: measurements saved when a program is turned off, compared on Activity after the
+  next sign-in. Plan for cache clean-up written (docs/cache-cleanup-plan.md), awaiting the owner's decisions.
 - Fixed the test-process crash: releasing COM unloaded `urlmon.dll` after a shortcut was read (3 of 30 runs of a
   reproduction before, 0 of 60 after).
 - Idle targets met in docs/benchmarks.md (0.22% CPU, 122 MB private with Dashboard maximized).
@@ -67,9 +74,9 @@
 - Verify the Docker path against a running Docker Desktop (tested only against a fake engine).
   Boot duration needs administrator rights.
 - Verify the blue screen, service, driver, disk and hardware event paths on a machine that has such events.
-- Startup impact per program (only current memory is shown).
-- Phase 5 remainder: more fixes (browser and developer caches; startup items for all users, tasks and services
-  need elevation), administrator elevation, before/after performance comparison.
+- Startup impact in the first minutes after sign-in (Task Manager's figure) needs a log that requires
+  administrator rights; the Startup page shows each program's cost since it started instead.
+- Phase 5 remainder: more fixes (startup items for all users, tasks and services need elevation), administrator elevation, before/after performance comparison.
 - Turning a startup item off has only been run against a throwaway registry key, never on a real item: both of
   this machine's own items (Discord, Docker Desktop) are already off. Its first real use is the owner's.
 - First real clean-up on the owner's machine has not been run (it needs their approval).

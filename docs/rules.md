@@ -16,6 +16,7 @@ All thresholds named below are configurable in Settings. "Sustained" means breac
 | `BASE-CPU-001`, `BASE-MEM-001`, `BASE-DISK-001` | Sustained departure from this machine's history, in an area no other finding covers | Low |
 | `STARTUP-SIGNIN-001` | Median of the last 5 measured sign-ins (at least 3) above the limit (default 30 s) | Moderate |
 | `STARTUP-MANY-001` | Enabled non-Microsoft programs started at sign-in or start-up (services excluded) reach the limit (default 8) | Low; Moderate at twice the limit |
+| `STARTUP-HEAVY-001` | An enabled non-Microsoft program that starts automatically (services excluded) uses at least 500 MB now, or has averaged at least 5 % of the processor since it started (after 10 minutes of running) | Low |
 | `STAB-SHUTDOWN-001` | Any unexpected shutdown (Kernel-Power 41) in the last 30 days | Low; Moderate from 3 |
 | `STOR-HDD-001` | The system drive is a hard disk (see docs/storage.md) | Low; Moderate with measured disk strain |
 | `STOR-RECLAIM-001` | A storage scan found at least 5 GB reclaimable (1 GB when space is low) | Low; Moderate when space is low |

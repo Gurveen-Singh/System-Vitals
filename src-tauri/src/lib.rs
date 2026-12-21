@@ -34,7 +34,9 @@ use collector::{Collector, ProcessInfo, ProcessMonitor};
 use devenv::DevReport;
 use health::WindowsHealth;
 use model::{HealthReport, HistoryPoint, Sample};
-use remediation::{Engine, Operation, OperationItem, Preview, StartupChange, StartupPreview};
+use remediation::{
+    CachePreview, Engine, Operation, OperationItem, Preview, StartupChange, StartupPreview,
+};
 use report_cache::ReportCache;
 use settings::{RING_CAPACITY, Settings};
 use signature::SignatureCache;
@@ -432,6 +434,36 @@ fn execute_cleanup(
     engine.execute(&preview_id, now_ms(), state.settings().mode)
 }
 
+/// Lists browser and package caches with their size. Changes nothing.
+#[tauri::command(async)]
+fn preview_caches(state: tauri::State<'_, Shared>) -> Result<CachePreview, String> {
+    let local = remediation::known_local_app_data()?;
+    state.engine()?.preview_caches(
+        now_ms(),
+        remediation::caches::locations(&local),
+        &remediation::caches::running_processes(),
+    )
+}
+
+/// Moves the files of the selected caches of a reviewed list. The page sends only the list's
+/// ID and the IDs of caches it was shown.
+#[tauri::command(async)]
+fn execute_caches(
+    state: tauri::State<'_, Shared>,
+    preview_id: String,
+    selected: Vec<String>,
+) -> Result<Operation, String> {
+    let engine = state.engine()?;
+    engine.progress.cancel.store(false, Ordering::Relaxed);
+    engine.execute_caches(
+        &preview_id,
+        &selected,
+        now_ms(),
+        state.settings().mode,
+        &remediation::caches::running_processes(),
+    )
+}
+
 #[derive(serde::Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 struct CleanupProgress {
@@ -506,10 +538,50 @@ fn turn_off_startup_item(
     name: String,
     fingerprint: String,
 ) -> Result<StartupChange, String> {
-    state
-        .engine()?
+    let changes = &state.engine()?.startup;
+    // Measured now, so the next sign-in can be compared with it.
+    let before = state
         .startup
-        .turn_off(source, &name, &fingerprint, now_ms(), state.settings().mode)
+        .peek()
+        .map(|r| startup_before(&r, source, &name));
+    let change = changes.turn_off(source, &name, &fingerprint, now_ms(), state.settings().mode)?;
+    let Some(before) = before else {
+        return Ok(change);
+    };
+    if let Err(e) = changes.record_before(change.id, &before) {
+        log::warn!("measurements for a startup change were not saved: {e}");
+        return Ok(change);
+    }
+    Ok(StartupChange {
+        before: Some(before),
+        ..change
+    })
+}
+
+/// The program's cost and the typical sign-in time, from the latest startup report.
+fn startup_before(
+    r: &StartupReport,
+    source: StartupSource,
+    name: &str,
+) -> remediation::StartupBefore {
+    let run = r
+        .items
+        .iter()
+        .find(|i| i.source == source && i.name.eq_ignore_ascii_case(name))
+        .and_then(|i| i.running);
+    let mut measured: Vec<i64> = r
+        .sign_ins
+        .iter()
+        .filter_map(|s| s.startup_after_ms)
+        .take(5)
+        .collect();
+    measured.sort_unstable();
+    remediation::StartupBefore {
+        running: run.is_some(),
+        mem_bytes: run.and_then(|r| r.mem_bytes),
+        avg_cpu_percent: run.and_then(|r| r.avg_cpu_percent),
+        sign_in_ms: (!measured.is_empty()).then(|| measured[measured.len() / 2]),
+    }
 }
 
 #[tauri::command(async)]
@@ -766,6 +838,8 @@ pub fn run() {
             dev_report,
             preview_cleanup,
             execute_cleanup,
+            preview_caches,
+            execute_caches,
             cleanup_progress,
             cancel_cleanup,
             list_cleanups,

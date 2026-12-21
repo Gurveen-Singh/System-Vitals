@@ -42,6 +42,14 @@ impl Journal {
              );
              CREATE INDEX IF NOT EXISTS items_by_operation ON operation_items(operation_id);",
         )?;
+        // Added for cache clean-up: the folder an item came from, which restore stays inside.
+        // Empty for older records, which all came from the temporary folder.
+        let has_root = conn
+            .prepare("SELECT 1 FROM pragma_table_info('operation_items') WHERE name = 'root'")?
+            .exists([])?;
+        if !has_root {
+            conn.execute_batch("ALTER TABLE operation_items ADD COLUMN root TEXT")?;
+        }
         Ok(Self { conn })
     }
 
@@ -51,6 +59,7 @@ impl Journal {
         created_ms: i64,
         handler: &str,
         items: &[PreviewItem],
+        roots: &[Option<String>],
     ) -> rusqlite::Result<i64> {
         let tx = self.conn.transaction()?;
         tx.execute(
@@ -60,17 +69,18 @@ impl Journal {
         let operation = tx.last_insert_rowid();
         {
             let mut insert = tx.prepare(
-                "INSERT INTO operation_items (operation_id, path, bytes, created_ms, modified_ms, status)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO operation_items (operation_id, path, bytes, created_ms, modified_ms, status, root)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             )?;
-            for i in items {
+            for (n, i) in items.iter().enumerate() {
                 insert.execute(params![
                     operation,
                     i.path,
                     i.bytes as i64,
                     i.created_ms,
                     i.modified_ms,
-                    to_text(&ItemStatus::Pending)
+                    to_text(&ItemStatus::Pending),
+                    roots.get(n).cloned().flatten()
                 ])?;
             }
         }
@@ -103,7 +113,7 @@ impl Journal {
 
     fn query_items(&self, filter: &str, param: [i64; 1]) -> rusqlite::Result<Vec<OperationItem>> {
         let sql = format!(
-            "SELECT id, operation_id, path, bytes, status, reason FROM operation_items {filter} ORDER BY id"
+            "SELECT id, operation_id, path, bytes, status, reason, root FROM operation_items {filter} ORDER BY id"
         );
         let mut stmt = self.conn.prepare(&sql)?;
         stmt.query_map(param, |r| {
@@ -114,6 +124,7 @@ impl Journal {
                 bytes: r.get::<_, i64>(3)?.max(0) as u64,
                 status: from_text(r.get(4)?).unwrap_or(ItemStatus::Skipped),
                 reason: r.get::<_, Option<String>>(5)?.and_then(from_text),
+                root: r.get(6)?,
             })
         })?
         .collect()
@@ -123,13 +134,17 @@ impl Journal {
     pub fn operations(&self) -> rusqlite::Result<Vec<Operation>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id, created_ms FROM operations ORDER BY id DESC")?;
-        let heads: Vec<(i64, i64)> = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .prepare("SELECT id, created_ms, handler FROM operations ORDER BY id DESC")?;
+        let heads: Vec<(i64, i64, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<rusqlite::Result<_>>()?;
         heads
             .into_iter()
-            .map(|(id, created_ms)| Ok(Operation::summarise(id, created_ms, &self.items(id)?)))
+            .map(|(id, created_ms, handler)| {
+                let mut o = Operation::summarise(id, created_ms, &self.items(id)?);
+                o.handler = handler;
+                Ok(o)
+            })
             .collect()
     }
 }

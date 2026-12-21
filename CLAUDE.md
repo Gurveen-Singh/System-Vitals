@@ -37,7 +37,7 @@ Default mode is **Analyze Only**. The only code that changes the system is `reme
 - `docker.rs` (read-only Engine API client over the named pipe, 5 s timeout), `devenv_collect.rs` (WSL registry, .wslconfig, virtual disks, dev processes, listening ports), `devenv.rs` (rules). See docs/developer.md.
 - `winreg.rs` — shared read-only registry helpers.
 - `remediation/` — `mod.rs` (engine and approval rules), `files.rs` (finding and moving, handle-based), `journal.rs`
-  (operations.db), `startup_items.rs` (turn a user's startup program off/on through Task Manager's StartupApproved
+  (operations.db), `caches.rs` (browser and package cache folders, running-program checks), `startup_items.rs` (turn a user's startup program off/on through Task Manager's StartupApproved
   switch; tests use a throwaway `HKCU\Software\sv-test-*` key, never the real keys), `tests.rs` (safety tests).
   `com.rs` — COM apartment kept alive.
 - `trend.rs` — saved history condensed into time buckets for the History page (`trend` command).

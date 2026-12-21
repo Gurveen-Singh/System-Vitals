@@ -28,17 +28,27 @@ fn lower(p: &Path) -> String {
 /// The signed-in user's temporary folder, asked of Windows. The `TEMP` variable is not used:
 /// it can point anywhere.
 pub fn known_temp_dir() -> Result<PathBuf, String> {
+    Ok(known_local_app_data()?.join("Temp"))
+}
+
+/// The signed-in user's local application data folder, asked of Windows.
+pub fn known_local_app_data() -> Result<PathBuf, String> {
     use windows::Win32::System::Com::CoTaskMemFree;
     use windows::Win32::UI::Shell::{FOLDERID_LocalAppData, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
     // SAFETY: the returned string is read once and then freed, as the API requires.
     let local = unsafe {
-        let p = SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, None)
-            .map_err(|e| format!("could not locate the temporary folder: {}", e.message()))?;
+        let p =
+            SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, None).map_err(|e| {
+                format!(
+                    "could not locate the local app data folder: {}",
+                    e.message()
+                )
+            })?;
         let s = p.to_string();
         CoTaskMemFree(Some(p.0.cast()));
         s.map_err(|e| e.to_string())?
     };
-    Ok(Path::new(&local).join("Temp"))
+    Ok(PathBuf::from(local))
 }
 
 /// Executables of running processes.

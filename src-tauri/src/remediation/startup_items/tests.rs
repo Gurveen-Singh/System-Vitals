@@ -339,3 +339,22 @@ fn the_off_value_matches_what_the_collector_reads_as_off() {
     let ticks = u64::from_le_bytes(v[4..12].try_into().unwrap());
     assert!(ticks > 132_000_000_000_000_000);
 }
+
+#[test]
+fn measurements_from_before_the_change_are_kept_with_it() {
+    let fx = Fx::new();
+    fx.add_run("Helper", "helper.exe");
+    let change = fx.off("Helper").unwrap();
+    assert_eq!(change.before, None);
+    let before = StartupBefore {
+        running: true,
+        mem_bytes: Some(300 << 20),
+        avg_cpu_percent: Some(2.5),
+        sign_in_ms: Some(41_000),
+    };
+    fx.changes.record_before(change.id, &before).unwrap();
+    assert_eq!(fx.changes.list().unwrap()[0].before, Some(before));
+    // Still there after reopening, and after turning back on.
+    let again = StartupChanges::open(&fx.base.join("ops.db"), fx.changes.at.clone()).unwrap();
+    assert_eq!(again.turn_on(change.id).unwrap().before, Some(before));
+}

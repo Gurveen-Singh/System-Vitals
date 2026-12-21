@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { TrendPoint, BatteryHealth, CleanupItem, CleanupOperation, CleanupPreview, DevReport, HealthReport, HistoryPoint, ProcessInfo, Sample, Settings, SettingsView, StartupChange, StartupPreview, StartupReport, StartupSource, StorageStatus, WindowsHealth } from "./types";
+import type { CachePreview, TrendPoint, BatteryHealth, CleanupItem, CleanupOperation, CleanupPreview, DevReport, HealthReport, HistoryPoint, ProcessInfo, Sample, Settings, SettingsView, StartupChange, StartupPreview, StartupReport, StartupSource, StorageStatus, WindowsHealth } from "./types";
 
 export const api = {
   currentSample: () => invoke<Sample>("current_sample"),
@@ -18,6 +18,8 @@ export const api = {
   devReport: (refresh: boolean) => invoke<DevReport>("dev_report", { refresh }),
   previewCleanup: () => invoke<CleanupPreview>("preview_cleanup"),
   executeCleanup: (previewId: string) => invoke<CleanupOperation>("execute_cleanup", { previewId }),
+  previewCaches: () => invoke<CachePreview>("preview_caches"),
+  executeCaches: (previewId: string, selected: string[]) => invoke<CleanupOperation>("execute_caches", { previewId, selected }),
   cleanupProgress: () => invoke<{ done: number; total: number }>("cleanup_progress"),
   cancelCleanup: () => invoke<void>("cancel_cleanup"),
   cleanups: () => invoke<CleanupOperation[]>("list_cleanups"),

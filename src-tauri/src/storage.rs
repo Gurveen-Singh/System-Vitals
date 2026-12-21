@@ -59,10 +59,10 @@ impl StorageKind {
                 "Crash dumps and error reports are only needed when investigating a crash."
             }
             BrowserCaches => {
-                "Browsers rebuild their cache; pages load a little slower at first. Clear it from the browser's own settings, with the browser closed. Sign-ins are kept if you clear only cached files."
+                "Browsers rebuild their cache; pages load a little slower at first. System Vitals can move the cache folders of a closed browser to a holding folder, with your approval (Review caches, below). Sign-ins, history and site data are not touched."
             }
             DeveloperCaches => {
-                "Package caches are downloaded again when needed. Clear them with the tool's own command (for example npm cache clean --force), not while a build is running."
+                "Package caches are downloaded again when needed. System Vitals can move the npm, pip and Yarn caches to a holding folder, with your approval, while those tools are not running (Review caches, below). Build caches such as .cargo or .nuget are only shown."
             }
             WindowsUpdateCache => {
                 "Downloaded update files. Disk Cleanup (Clean up system files) or Storage Sense removes them; this needs administrator rights."

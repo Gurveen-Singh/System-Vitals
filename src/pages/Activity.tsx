@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import type { CleanupOperation, CleanupReason, StartupChange } from "../api/types";
 import { fmtBytes } from "../components/Bits";
+import { startupComparison } from "../startupCompare";
 
 const REASON: Record<CleanupReason, string> = {
   inUse: "in use by a program",
@@ -48,6 +49,9 @@ const STARTUP_REASON: Record<NonNullable<StartupChange["reason"]>, string> = {
 
 function StartupEntry({ c }: { c: StartupChange }) {
   const client = useQueryClient();
+  // The latest startup report, for the comparison after the next sign-in.
+  const report = useQuery({ queryKey: ["startup"], queryFn: () => api.startup(false), enabled: c.before !== null });
+  const compare = startupComparison(c, report.data);
   const on = useMutation({
     mutationFn: () => api.turnOnStartupItem(c.id),
     onSettled: () => {
@@ -67,6 +71,11 @@ function StartupEntry({ c }: { c: StartupChange }) {
       <p className="text-slate-400">
         “{c.name}”: {state}
       </p>
+      {compare.length > 0 && (
+        <ul className="text-xs text-slate-400">
+          {compare.map((line) => <li key={line}>{line}</li>)}
+        </ul>
+      )}
       {on.isError && <p role="alert" className="text-red-400">{String(on.error)}</p>}
       {c.status === "turnedOff" && (
         <button onClick={() => on.mutate()} disabled={on.isPending} className="rounded bg-slate-800 px-3 py-1 hover:bg-slate-700 disabled:opacity-50">
@@ -94,7 +103,9 @@ function Entry({ o }: { o: CleanupOperation }) {
 
   return (
     <li className="space-y-2 rounded-lg border border-slate-800 bg-slate-900 p-4 text-sm">
-      <div className="font-medium">Old temporary files · {new Date(o.createdMs).toLocaleString()}</div>
+      <div className="font-medium">
+        {o.handler === "caches" ? "Browser and package caches" : "Old temporary files"} · {new Date(o.createdMs).toLocaleString()}
+      </div>
       <p className="text-slate-400">
         {o.held.toLocaleString()} held ({fmtBytes(o.heldBytes)}) · {o.restored.toLocaleString()} restored ·{" "}
         {o.deleted.toLocaleString()} deleted ({fmtBytes(o.deletedBytes)}) · {o.skipped.toLocaleString()} skipped

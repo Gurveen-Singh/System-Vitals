@@ -32,10 +32,20 @@ function median(values: number[]): number | null {
   return (v[Math.floor((v.length - 1) / 2)] + v[Math.floor(v.length / 2)]) / 2;
 }
 
-function running(i: StartupItem): string {
-  if (!i.running) return "No";
-  if (i.running.memBytes === null) return "Yes (shared process)";
-  return `Yes, ${fmtBytes(i.running.memBytes)}`;
+const clock = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+/** Whether it runs now, and what it has cost since it started. */
+function running(i: StartupItem): { text: string; detail?: string } {
+  const r = i.running;
+  if (!r) return { text: "No" };
+  if (r.memBytes === null) {
+    return { text: "Yes", detail: "Cost cannot be measured (a shared or system process)" };
+  }
+  const parts = [fmtBytes(r.memBytes)];
+  if (r.avgCpuPercent !== null) parts.push(`${r.avgCpuPercent < 0.1 ? "<0.1" : r.avgCpuPercent.toFixed(1)}% CPU on average`);
+  const since = r.startedMs !== null ? `since ${clock.format(r.startedMs)}` : undefined;
+  const cpu = r.cpuSeconds !== null ? `${r.cpuSeconds.toFixed(0)} s CPU time` : undefined;
+  return { text: `Yes, ${parts.join(", ")}`, detail: [cpu, since].filter(Boolean).join(" ") || undefined };
 }
 
 export default function Startup() {
@@ -143,7 +153,7 @@ export default function Startup() {
                       <th scope="col" className="px-2 py-1 font-normal">Starts</th>
                       <th scope="col" className="px-2 py-1 font-normal">Status</th>
                       <th scope="col" className="px-2 py-1 font-normal">Publisher</th>
-                      <th scope="col" className="px-2 py-1 font-normal">Running now</th>
+                      <th scope="col" className="px-2 py-1 font-normal" title="Memory now; processor use averaged since it started">Running now</th>
                       <th scope="col" className="px-2 py-1 font-normal"><span className="sr-only">Action</span></th>
                     </tr>
                   </thead>
@@ -160,7 +170,10 @@ export default function Startup() {
                           {i.signature.publisher ?? "Unknown"}
                           {i.signature.status !== "trusted" && <span className="block text-slate-500">Not verified ({i.signature.status})</span>}
                         </td>
-                        <td className="px-2 py-1 text-xs">{running(i)}</td>
+                        <td className="px-2 py-1 text-xs">
+                          {running(i).text}
+                          {running(i).detail && <span className="block text-slate-500">{running(i).detail}</span>}
+                        </td>
                         <td className="px-2 py-1 text-right text-xs">
                           {canTurnOff(i) && (
                             <button

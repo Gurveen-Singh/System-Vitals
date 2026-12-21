@@ -27,7 +27,7 @@ Checks: `cargo test --lib`, `cargo clippy --all-targets -- -D warnings` (in `src
   WSL/VM memory, a single busy program, and departures from this machine's own history ([docs/rules.md](docs/rules.md)).
 - Transparent health score ([docs/scoring.md](docs/scoring.md)); sensors that are unavailable are shown as N/A and never lower the score.
 - Startup page: programs, scheduled tasks and services that start automatically, with publisher, on/off state
-  and current memory; sign-in timing and unexpected shutdowns.
+  and what each running one has cost since it started (memory, CPU time, average processor share); sign-in timing and unexpected shutdowns.
 - Windows health from the event logs: program crashes, blue screens, service and driver failures, disk and
   hardware errors, failed updates and pending restarts.
 - Storage page: drive types (SSD/HDD, bus, model) and an on-demand scan showing what uses space, what could
@@ -37,6 +37,8 @@ Checks: `cargo test --lib`, `cargo clippy --all-targets -- -D warnings` (in `src
   API), development servers, build daemons, databases and left-behind processes ([docs/developer.md](docs/developer.md)).
 - Clean-up of old temporary files (Guided mode): preview every file, approve, restore, or delete for good with a
   second approval. Nothing is deleted without your approval ([docs/remediation.md](docs/remediation.md)).
+- Clean-up of browser and package caches (Guided mode): only cache folders of closed programs; restore, or delete for
+  good with a second approval.
 - Turn off one of your own startup programs (Guided mode): review, approve, and turn it back on from Activity or
   Task Manager. Nothing is uninstalled or deleted ([docs/remediation.md](docs/remediation.md)).
 - Settings: clear saved history (confirmation names how many samples).

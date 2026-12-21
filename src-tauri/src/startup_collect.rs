@@ -96,7 +96,7 @@ fn identify(
     r: RawItem,
     root: &str,
     signatures: &SignatureCache,
-    running: &HashMap<String, (u32, u64)>,
+    running: &HashMap<String, Running>,
 ) -> StartupItem {
     let exe_path = r
         .exe_hint
@@ -112,27 +112,22 @@ fn identify(
             .as_deref()
             .is_some_and(|p| p.starts_with("Microsoft"))
         || (exe_path.is_none() && r.in_microsoft_folder);
+    let now_s = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let cores = std::thread::available_parallelism().map_or(1.0, |n| n.get() as f64);
     let found = exe_path
         .as_deref()
         .and_then(|p| running.get(&p.to_lowercase()))
-        .map(|&(processes, mem)| RunningInfo {
-            processes,
-            mem_bytes: Some(mem),
-        });
+        .map(|r| r.info(now_s, cores));
     let shared_host = exe_path
         .as_deref()
         .is_some_and(|p| p.to_lowercase().ends_with(r"\svchost.exe"));
     let running = match r.service_running {
         Some(false) => None,
         // A shared host's memory belongs to many services.
-        Some(true) if shared_host => Some(RunningInfo {
-            processes: 1,
-            mem_bytes: None,
-        }),
-        Some(true) => found.or(Some(RunningInfo {
-            processes: 1,
-            mem_bytes: None,
-        })),
+        Some(true) if shared_host => Some(RunningInfo::shared()),
+        Some(true) => found.or(Some(RunningInfo::shared())),
         None => found,
     };
     StartupItem {
@@ -177,22 +172,58 @@ fn expand_env(s: &str) -> String {
     }
 }
 
-/// Running processes by lower-case executable path: (count, memory in bytes).
-fn running_programs() -> HashMap<String, (u32, u64)> {
+/// The processes of one executable, combined.
+#[derive(Default, Clone, Copy)]
+struct Running {
+    count: u32,
+    mem: u64,
+    cpu_ms: u64,
+    read: u64,
+    /// Earliest start, seconds since 1970.
+    started_s: Option<u64>,
+}
+
+impl Running {
+    fn info(&self, now_s: u64, cores: f64) -> RunningInfo {
+        let avg = self.started_s.and_then(|s| {
+            let secs = now_s.checked_sub(s)? as f64;
+            (secs > 0.0).then(|| (self.cpu_ms as f64 / 1000.0 / secs / cores * 100.0).min(100.0))
+        });
+        RunningInfo {
+            processes: self.count,
+            mem_bytes: Some(self.mem),
+            cpu_seconds: Some(self.cpu_ms as f64 / 1000.0),
+            avg_cpu_percent: avg,
+            read_bytes: Some(self.read),
+            started_ms: self.started_s.map(|s| s as i64 * 1000),
+        }
+    }
+}
+
+/// Running processes by lower-case executable path.
+fn running_programs() -> HashMap<String, Running> {
     let mut sys = System::new();
     sys.refresh_processes_specifics(
         ProcessesToUpdate::All,
         true,
         ProcessRefreshKind::nothing()
             .with_memory()
+            .with_cpu()
+            .with_disk_usage()
             .with_exe(UpdateKind::OnlyIfNotSet),
     );
-    let mut out: HashMap<String, (u32, u64)> = HashMap::new();
+    let mut out: HashMap<String, Running> = HashMap::new();
     for p in sys.processes().values() {
         if let Some(exe) = p.exe() {
             let e = out.entry(exe.to_string_lossy().to_lowercase()).or_default();
-            e.0 += 1;
-            e.1 += p.memory();
+            e.count += 1;
+            e.mem += p.memory();
+            e.cpu_ms += p.accumulated_cpu_time();
+            e.read += p.disk_usage().total_read_bytes;
+            let start = p.start_time();
+            if start > 0 {
+                e.started_s = Some(e.started_s.map_or(start, |s| s.min(start)));
+            }
         }
     }
     out

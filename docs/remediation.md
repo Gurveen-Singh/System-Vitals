@@ -8,6 +8,7 @@ change and getting approval for that action. There is no automatic mode and no a
 | Fix | What it changes | Undo | Admin |
 |---|---|---|---|
 | Move old temporary files to a holding folder | Files in your own temp folder that were created **and** modified more than 15 days ago | Restore, until you delete them for good | No |
+| Move browser and package caches to a holding folder | Cache folders of closed browsers (Chrome, Edge, Brave, Firefox) and of npm, pip and Yarn; no age limit | Restore, until you delete them for good | No |
 | Turn off a startup program | One registry value, the per-user on/off switch on Task Manager's Startup tab | Turn back on (Activity or Task Manager) | No |
 
 ## Safety matrix (old temporary files)
@@ -30,6 +31,19 @@ change and getting approval for that action. There is no automatic mode and no a
 
 A move is a rename of the open handle on the same drive: it cannot copy, cross drives or replace a file.
 
+## Safety matrix (browser and package caches)
+Built on the temp-file clean-up: same holding folder, record, restore and delete-for-good approval.
+
+| Risk | Protection | Test |
+|---|---|---|
+| Browser data lost (sign-ins, history) | Only `Cache`, `Code Cache` and `GPUCache` of `Default` and `Profile N`, and Firefox's `cache2`, are listed | cookies and site storage beside the cache untouched; "System Profile" not listed |
+| Files in use by the program | A cache can only be selected while its program is closed; checked again at approval; open files are skipped anyway | program opened between review and approval refused, nothing recorded |
+| Package tool mid-install | npm, pip and Yarn are recognised by their command lines (a dev server under node does not block npm) | recognition test |
+| More moved than reviewed | Exactly the files listed at review time; new or changed files stay | file added and file changed after review |
+| Link out of the cache | Links never followed | junction to a folder outside the cache |
+| Restore outside the cache | Each held file records the cache folder it came from; restore stays inside it | restore test |
+| Delete without approval | Same second approval naming the file count | wrong count refused |
+
 ## Safety matrix (startup programs)
 
 The change is Windows' own switch: `HKCU\...\Explorer\StartupApproved\Run` (registry items) or `...\StartupFolder`
@@ -49,6 +63,13 @@ never touched, and a running program is not stopped.
 
 Tests use a throwaway key under `HKCU\Software\sv-test-...` and a throwaway folder, never the real keys.
 A program may start again if it re-adds itself to Run at its next launch; turning it off again is then a new review.
+
+## Before and after
+- **Startup programs:** when one is turned off, the app saves whether it was running, its memory and average
+  processor use, and the median time from sign-in to startup programs (last 5 measured sign-ins). After the next
+  sign-in, Activity shows the same figures again. Sign-in time also depends on updates and other programs, so one
+  sign-in is not treated as proof; the page says so.
+- **Old temporary files:** no effect on speed is claimed; the record shows the space held and freed.
 
 ## Where things are
 - Held files: `%LOCALAPPDATA%\dev.systemvitals.app\holding\<number>\<item>.held`

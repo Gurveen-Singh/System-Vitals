@@ -6,4 +6,8 @@ export type OperationItem = { id: number, operationId: number, path: string, byt
 /**
  * Why it was skipped, or why the last restore or delete did not happen.
  */
-reason: Reason | null, };
+reason: Reason | null, 
+/**
+ * The folder it came from; restore never goes outside it. `None`: the temporary folder.
+ */
+root: string | null, };

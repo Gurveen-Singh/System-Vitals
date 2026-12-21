@@ -33,14 +33,43 @@ pub enum StartupTrigger {
     AutomaticDelayed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+/// What a running startup program has cost since it started. Every figure is `None` when
+/// the process is shared with other services (its cost cannot be assigned to one item).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct RunningInfo {
     pub processes: u32,
-    /// `None` when the process is shared with other services.
     pub mem_bytes: Option<u64>,
+    /// CPU time used by its processes since they started.
+    pub cpu_seconds: Option<f64>,
+    /// That CPU time as an average share of the whole processor since the earliest start.
+    pub avg_cpu_percent: Option<f64>,
+    /// Bytes read since they started. Windows counts all I/O here, including network and pipes.
+    pub read_bytes: Option<u64>,
+    /// When the earliest of its processes started.
+    pub started_ms: Option<i64>,
 }
+
+impl RunningInfo {
+    /// Running inside a process shared with other services.
+    pub fn shared() -> Self {
+        Self {
+            processes: 1,
+            mem_bytes: None,
+            cpu_seconds: None,
+            avg_cpu_percent: None,
+            read_bytes: None,
+            started_ms: None,
+        }
+    }
+}
+
+/// A startup program counts as heavy from these figures, once it has run long enough that
+/// its own start-up work does not dominate the average.
+const HEAVY_MEMORY_BYTES: u64 = 500 << 20;
+const HEAVY_AVG_CPU_PERCENT: f64 = 5.0;
+const HEAVY_MIN_RUNTIME_MS: i64 = 10 * 60_000;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
@@ -195,6 +224,64 @@ pub fn findings(r: &StartupReport, t: &Thresholds) -> Vec<Finding> {
         });
     }
 
+    let heavy: Vec<(&StartupItem, RunningInfo)> = launched
+        .iter()
+        .filter_map(|i| Some((*i, i.running?)))
+        .filter(|(_, run)| {
+            let long_enough = run
+                .started_ms
+                .is_some_and(|s| r.collected_ms - s >= HEAVY_MIN_RUNTIME_MS);
+            run.mem_bytes.is_some_and(|m| m >= HEAVY_MEMORY_BYTES)
+                || (long_enough
+                    && run
+                        .avg_cpu_percent
+                        .is_some_and(|c| c >= HEAVY_AVG_CPU_PERCENT))
+        })
+        .collect();
+    if !heavy.is_empty() {
+        let evidence = heavy
+            .iter()
+            .map(|(i, run)| {
+                let mut parts = Vec::new();
+                if let Some(m) = run.mem_bytes {
+                    parts.push(format!("{:.0} MB in use", m as f64 / 1_048_576.0));
+                }
+                if let Some(c) = run.avg_cpu_percent {
+                    parts.push(format!(
+                        "{c:.1}% of the processor on average since it started"
+                    ));
+                }
+                format!("{}: {}", i.name, parts.join(", "))
+            })
+            .collect();
+        out.push(Finding {
+            id: "STARTUP-HEAVY-001".into(),
+            category: Category::Startup,
+            title: if heavy.len() == 1 {
+                format!("{} starts automatically and uses a lot", heavy[0].0.name)
+            } else {
+                format!("{} programs that start automatically use a lot", heavy.len())
+            },
+            description: "These programs start at sign-in and keep using memory or processor time in the background.".into(),
+            evidence,
+            hypothesis: "Programs that stay open from sign-in cost memory and processor time even when not in use.".into(),
+            alternatives: vec!["You use these programs all day, so starting them yourself would cost the same".into()],
+            confidence: 0.85,
+            severity: Severity::Low,
+            affected_processes: heavy.iter().map(|(i, _)| i.name.clone()).collect(),
+            fixes: vec![fix(
+                FixClass::Safe,
+                "If you do not need one of these at sign-in, turn it off on the Startup page (your own programs) or in Task Manager > Startup apps",
+                "The program no longer opens by itself; nothing is uninstalled",
+                false,
+                false,
+                true,
+            )],
+            estimated_impact: "Frees the memory and processor time listed while the program is not open".into(),
+            verification: "The program is no longer running after the next sign-in".into(),
+        });
+    }
+
     let n = r.unexpected_shutdowns.len();
     if n > 0 {
         out.push(Finding {
@@ -241,6 +328,10 @@ mod tests {
             running: Some(RunningInfo {
                 processes: 1,
                 mem_bytes: Some(100 << 20),
+                cpu_seconds: Some(10.0),
+                avg_cpu_percent: Some(0.1),
+                read_bytes: Some(1 << 20),
+                started_ms: Some(0),
             }),
         }
     }
@@ -304,6 +395,46 @@ mod tests {
         assert_eq!(f[0].severity, Severity::Low);
         assert_eq!(f[0].affected_processes.len(), 8);
         assert!(f[0].evidence[1].contains("800 MB"));
+    }
+
+    #[test]
+    fn heavy_startup_programs_are_named_with_their_cost() {
+        let mut r = StartupReport {
+            collected_ms: 60 * 60_000,
+            ..Default::default()
+        };
+        let mut chat = item("Chat", StartupSource::RunKeyUser, true, false);
+        chat.running.as_mut().unwrap().mem_bytes = Some(600 << 20);
+        let mut busy = item("Sync", StartupSource::RunKeyUser, true, false);
+        busy.running.as_mut().unwrap().avg_cpu_percent = Some(7.5);
+        let mut ms = item("Office", StartupSource::RunKeyUser, true, true);
+        ms.running.as_mut().unwrap().mem_bytes = Some(900 << 20);
+        r.items = vec![
+            chat,
+            busy,
+            ms,
+            item("Light", StartupSource::RunKeyUser, true, false),
+        ];
+        let f = findings(&r, &Thresholds::default());
+        let heavy = f.iter().find(|f| f.id == "STARTUP-HEAVY-001").unwrap();
+        // Microsoft items and light programs are not named.
+        assert_eq!(heavy.affected_processes, vec!["Chat", "Sync"]);
+        assert!(heavy.evidence[0].contains("600 MB"));
+        assert!(heavy.evidence[1].contains("7.5%"));
+    }
+
+    #[test]
+    fn a_busy_start_is_not_counted_until_it_has_run_a_while() {
+        let mut busy = item("Sync", StartupSource::RunKeyUser, true, false);
+        let run = busy.running.as_mut().unwrap();
+        run.avg_cpu_percent = Some(30.0);
+        run.started_ms = Some(0);
+        let r = StartupReport {
+            collected_ms: 2 * 60_000,
+            items: vec![busy],
+            ..Default::default()
+        };
+        assert!(!ids(&r).contains(&"STARTUP-HEAVY-001".to_string()));
     }
 
     #[test]

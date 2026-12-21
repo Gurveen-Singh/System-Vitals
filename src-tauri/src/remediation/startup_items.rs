@@ -102,7 +102,20 @@ pub struct StartupPreview {
     pub fingerprint: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// Measurements taken when a program was turned off, to compare with after the next sign-in.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub struct StartupBefore {
+    /// Whether the program was running then.
+    pub running: bool,
+    pub mem_bytes: Option<u64>,
+    pub avg_cpu_percent: Option<f64>,
+    /// Median time from sign-in to startup programs, over the last measured sign-ins.
+    pub sign_in_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct StartupChange {
@@ -112,6 +125,8 @@ pub struct StartupChange {
     pub name: String,
     pub status: ChangeStatus,
     pub reason: Option<ChangeReason>,
+    /// `None` for changes made before measurements were recorded.
+    pub before: Option<StartupBefore>,
 }
 
 pub struct StartupChanges {
@@ -248,6 +263,17 @@ impl StartupChanges {
              );",
         )
         .map_err(db)?;
+        // Added later: records made before have no measurements.
+        let has_before: bool = conn
+            .prepare(
+                "SELECT 1 FROM pragma_table_info('startup_changes') WHERE name = 'before_json'",
+            )
+            .and_then(|mut st| st.exists([]))
+            .map_err(db)?;
+        if !has_before {
+            conn.execute_batch("ALTER TABLE startup_changes ADD COLUMN before_json TEXT")
+                .map_err(db)?;
+        }
         let s = Self {
             conn: Mutex::new(conn),
             at,
@@ -430,6 +456,18 @@ impl StartupChanges {
         self.change(id)
     }
 
+    /// Stores what was measured when the program was turned off.
+    pub fn record_before(&self, id: i64, before: &StartupBefore) -> Result<(), String> {
+        let json = serde_json::to_string(before).map_err(|e| e.to_string())?;
+        lock(&self.conn)
+            .execute(
+                "UPDATE startup_changes SET before_json = ?2 WHERE id = ?1",
+                params![id, json],
+            )
+            .map_err(db)?;
+        Ok(())
+    }
+
     pub fn list(&self) -> Result<Vec<StartupChange>, String> {
         let conn = lock(&self.conn);
         let mut stmt = conn
@@ -517,7 +555,8 @@ impl StartupChanges {
     fn row(&self, id: i64) -> Result<Row, String> {
         lock(&self.conn)
             .query_row(
-                "SELECT id, created_ms, source, name, switch_name, previous, written, status, reason
+                "SELECT id, created_ms, source, name, switch_name, previous, written, status, reason,
+                        before_json
                  FROM startup_changes WHERE id = ?1",
                 [id],
                 |r| {
@@ -531,6 +570,9 @@ impl StartupChanges {
                         written: r.get(6)?,
                         status: from_text(r.get(7)?).unwrap_or(ChangeStatus::Failed),
                         reason: r.get::<_, Option<String>>(8)?.and_then(from_text),
+                        before: r
+                            .get::<_, Option<String>>(9)?
+                            .and_then(|j| serde_json::from_str(&j).ok()),
                     })
                 },
             )
@@ -546,6 +588,7 @@ impl StartupChanges {
             name: r.name,
             status: r.status,
             reason: r.reason,
+            before: r.before,
         })
     }
 }
@@ -560,6 +603,7 @@ struct Row {
     written: Vec<u8>,
     status: ChangeStatus,
     reason: Option<ChangeReason>,
+    before: Option<StartupBefore>,
 }
 
 /// Restores a switch to an earlier state: its old bytes, or no entry.
