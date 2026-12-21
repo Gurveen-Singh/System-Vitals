@@ -4,9 +4,10 @@ import { api } from "../api/client";
 import type { StartupItem } from "../api/types";
 import { useUi } from "../store";
 
-/** Items of the signed-in user, which Windows lets a program switch without administrator rights. */
+/** Programs started from the Run keys or Startup folders. Items for all users need administrator permission. */
 export const canTurnOff = (i: StartupItem) =>
-  i.enabled && (i.source === "runKeyUser" || i.source === "startupFolderUser");
+  i.enabled &&
+  (i.source === "runKeyUser" || i.source === "startupFolderUser" || i.source === "runKeyMachine" || i.source === "startupFolderAllUsers");
 
 /** Review one startup program and, after approval, tell Windows not to start it at sign-in. */
 export default function TurnOffStartup({ item, onClose }: { item: StartupItem; onClose: () => void }) {
@@ -32,6 +33,7 @@ export default function TurnOffStartup({ item, onClose }: { item: StartupItem; o
     },
   });
   const p = preview.data;
+  const admin = useQuery({ queryKey: ["adminStatus"], queryFn: api.adminStatus, enabled: p?.handler.requiresAdmin === true });
 
   return (
     <section aria-label={`Turn off ${item.name}`} className="mt-3 space-y-3 rounded-lg border border-slate-700 bg-slate-900 p-4 text-sm">
@@ -49,7 +51,19 @@ export default function TurnOffStartup({ item, onClose }: { item: StartupItem; o
             <li>Windows will stop starting it when you sign in. This is the same switch as Task Manager’s Startup tab.</li>
             <li>Nothing is deleted or uninstalled. If it is running now, it keeps running until you close it.</li>
             <li>You can turn it back on from Activity, or from Task Manager.</li>
+            {p.handler.requiresAdmin && (
+              <li>This program starts for everyone who uses this computer, so Windows will ask for administrator permission.</li>
+            )}
           </ul>
+          {p.handler.requiresAdmin && admin.data && !admin.data.available && (
+            <p role="alert" className="text-red-400">Not possible here: {admin.data.problem}.</p>
+          )}
+          {p.handler.requiresAdmin && admin.data?.available && !admin.data.protectedLocation && (
+            <p className="text-xs text-yellow-300">
+              This copy of System Vitals runs from a folder you can write to, so its administrator helper cannot be
+              checked against tampering. Installed copies in Program Files can.
+            </p>
+          )}
           {mode === "guided" ? (
             <div className="space-y-2">
               <label className="flex items-start gap-2">
@@ -58,7 +72,7 @@ export default function TurnOffStartup({ item, onClose }: { item: StartupItem; o
               </label>
               <button
                 onClick={() => turnOff.mutate(p.fingerprint)}
-                disabled={!approved || turnOff.isPending}
+                disabled={!approved || turnOff.isPending || (p.handler.requiresAdmin && admin.data?.available !== true)}
                 className="rounded bg-sky-700 px-4 py-1.5 hover:bg-sky-600 disabled:opacity-50"
               >
                 {turnOff.isPending ? "Turning off…" : "Turn off"}

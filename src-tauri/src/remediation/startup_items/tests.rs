@@ -28,6 +28,7 @@ impl Fx {
         let key = format!(r"Software\{id}");
         let base = std::env::temp_dir().join(format!("sv-fix-{}-startup-{n}", std::process::id()));
         std::fs::create_dir_all(base.join("startup")).unwrap();
+        std::fs::create_dir_all(base.join("machine-startup")).unwrap();
         let at = Locations::under(&key, base.join("startup"));
         let changes = StartupChanges::open(&base.join("ops.db"), at).unwrap();
         let _guard = Guard {
@@ -53,7 +54,20 @@ impl Fx {
     }
 
     fn add_run(&self, name: &str, command: &str) {
-        let (p, n) = (wide(&self.run()), wide(name));
+        self.add_string(&self.run(), name, command);
+    }
+
+    /// A Run entry for all users (a throwaway key standing in for HKLM).
+    fn add_machine_run(&self, which: &str, name: &str, command: &str) {
+        self.add_string(&format!(r"{}\Machine\{which}", self.key), name, command);
+    }
+
+    fn machine_switch(&self, which: &str, name: &str) -> Option<Vec<u8>> {
+        read_switch(&format!(r"{}\Machine\{which}", self.key), name).unwrap()
+    }
+
+    fn add_string(&self, key: &str, name: &str, command: &str) {
+        let (p, n) = (wide(key), wide(name));
         let data: Vec<u8> = wide(command).iter().flat_map(|u| u.to_le_bytes()).collect();
         let mut key = HKEY::default();
         // SAFETY: buffers outlive the calls; the key is closed.
@@ -174,27 +188,26 @@ fn a_changed_command_after_review_is_refused() {
 }
 
 #[test]
-fn missing_entries_machine_wide_items_and_items_already_off_are_refused() {
+fn missing_entries_and_items_already_off_are_refused() {
     let fx = Fx::new();
     assert!(
         fx.changes
             .preview(StartupSource::RunKeyUser, "Nope")
             .is_err()
     );
-    for s in [
-        StartupSource::RunKeyMachine,
-        StartupSource::StartupFolderAllUsers,
-        StartupSource::ScheduledTask,
-        StartupSource::Service,
-    ] {
-        let e = fx.changes.preview(s, "Anything").unwrap_err();
-        assert!(e.contains("administrator"), "{s:?}: {e}");
-    }
+    // Items for all users need the helper; without it nothing is written.
+    fx.add_machine_run("Run", "Vendor", "tray.exe");
+    let e = fx
+        .off_machine(StartupSource::RunKeyMachine, "Vendor")
+        .unwrap_err();
+    assert!(e.contains("Could not turn it off"), "{e}");
+    assert_eq!(fx.machine_switch("ApprovedRun", "Vendor"), None);
     fx.add_run("Helper", "helper.exe");
     fx.off("Helper").unwrap();
     let again = fx.changes.preview(StartupSource::RunKeyUser, "Helper");
     assert!(again.unwrap_err().contains("already turned off"));
-    assert_eq!(fx.changes.list().unwrap().len(), 1);
+    // The failed attempt for all users is in the record too.
+    assert_eq!(fx.changes.list().unwrap().len(), 2);
 }
 
 #[test]
@@ -293,6 +306,7 @@ fn a_run_interrupted_before_the_write_is_recorded_as_failed() {
             "Helper",
             "Helper",
             None,
+            None,
             &off_bytes(NOW),
         )
         .unwrap();
@@ -315,6 +329,7 @@ fn a_run_interrupted_after_the_write_is_recorded_as_off_and_can_be_undone() {
             StartupSource::RunKeyUser,
             "Helper",
             "Helper",
+            None,
             None,
             &written,
         )
@@ -357,4 +372,127 @@ fn measurements_from_before_the_change_are_kept_with_it() {
     // Still there after reopening, and after turning back on.
     let again = StartupChanges::open(&fx.base.join("ops.db"), fx.changes.at.clone()).unwrap();
     assert_eq!(again.turn_on(change.id).unwrap().before, Some(before));
+}
+
+/// Stands in for the administrator helper: runs the helper's own checks and writes against the
+/// throwaway keys, or behaves as if the Windows prompt was declined.
+struct FakeHelper {
+    at: Locations,
+    declined: bool,
+}
+
+impl MachineWriter for FakeHelper {
+    fn set(&self, key: MachineKey, name: &str, data: Option<&[u8]>) -> Result<(), MachineError> {
+        if self.declined {
+            return Err(MachineError::Declined);
+        }
+        apply_machine_switch(&self.at, key, name, data).map_err(MachineError::Failed)
+    }
+}
+
+impl Fx {
+    fn with_helper(&self, declined: bool) {
+        self.changes.set_machine_writer(Box::new(FakeHelper {
+            at: self.changes.at.clone(),
+            declined,
+        }));
+    }
+
+    fn off_machine(&self, source: StartupSource, name: &str) -> Result<StartupChange, String> {
+        let p = self.changes.preview(source, name)?;
+        assert!(p.handler.requires_admin);
+        self.changes
+            .turn_off(source, name, &p.fingerprint, NOW, Mode::Guided)
+    }
+}
+
+#[test]
+fn items_for_all_users_go_through_the_helper_and_come_back() {
+    let fx = Fx::new();
+    fx.with_helper(false);
+    fx.add_machine_run("Run", "Vendor", r"C:\Vendor\tray.exe");
+    let c = fx
+        .off_machine(StartupSource::RunKeyMachine, "Vendor")
+        .unwrap();
+    assert_eq!(c.status, ChangeStatus::TurnedOff);
+    assert_eq!(
+        fx.machine_switch("ApprovedRun", "Vendor"),
+        Some(off_bytes(NOW))
+    );
+    // Nothing written to the user's own switches.
+    assert_eq!(fx.run_switch("Vendor"), None);
+    fx.changes.turn_on(c.id).unwrap();
+    assert_eq!(fx.machine_switch("ApprovedRun", "Vendor"), None);
+}
+
+#[test]
+fn thirty_two_bit_entries_use_their_own_switch() {
+    let fx = Fx::new();
+    fx.with_helper(false);
+    fx.add_machine_run("Run32", "Old", "old.exe");
+    fx.off_machine(StartupSource::RunKeyMachine, "Old").unwrap();
+    assert!(fx.machine_switch("ApprovedRun32", "Old").is_some());
+    assert_eq!(fx.machine_switch("ApprovedRun", "Old"), None);
+    // The same name in both keys is ambiguous: refused.
+    fx.add_machine_run("Run", "Both", "a.exe");
+    fx.add_machine_run("Run32", "Both", "b.exe");
+    assert!(
+        fx.changes
+            .preview(StartupSource::RunKeyMachine, "Both")
+            .is_err()
+    );
+}
+
+#[test]
+fn a_declined_prompt_changes_nothing_and_is_recorded() {
+    let fx = Fx::new();
+    fx.with_helper(true);
+    fx.add_machine_run("Run", "Vendor", "tray.exe");
+    let e = fx
+        .off_machine(StartupSource::RunKeyMachine, "Vendor")
+        .unwrap_err();
+    assert!(e.contains("declined"), "{e}");
+    assert_eq!(fx.machine_switch("ApprovedRun", "Vendor"), None);
+    let c = &fx.changes.list().unwrap()[0];
+    assert_eq!(
+        (c.status, c.reason),
+        (ChangeStatus::Failed, Some(ChangeReason::Declined))
+    );
+}
+
+#[test]
+fn all_users_startup_folder_items_use_the_shared_folder() {
+    let fx = Fx::new();
+    fx.with_helper(false);
+    std::fs::write(fx.base.join("machine-startup").join("Updater.lnk"), b"x").unwrap();
+    fx.off_machine(StartupSource::StartupFolderAllUsers, "Updater")
+        .unwrap();
+    assert!(fx.machine_switch("ApprovedFolder", "Updater.lnk").is_some());
+}
+
+#[test]
+fn the_helper_writes_only_switches_of_real_entries() {
+    let fx = Fx::new();
+    let at = fx.changes.at.clone();
+    fx.add_machine_run("Run", "Vendor", "tray.exe");
+    let off = off_bytes(NOW);
+    // Not an entry, wrong key, oversized or empty value, a path instead of a file name.
+    assert!(apply_machine_switch(&at, MachineKey::Run, "Other", Some(&off)).is_err());
+    assert!(apply_machine_switch(&at, MachineKey::Run32, "Vendor", Some(&off)).is_err());
+    assert!(apply_machine_switch(&at, MachineKey::Run, "Vendor", Some(&[3; 65])).is_err());
+    assert!(apply_machine_switch(&at, MachineKey::Run, "Vendor", Some(&[])).is_err());
+    assert!(
+        apply_machine_switch(&at, MachineKey::StartupFolder, r"..\ops.db", Some(&off)).is_err()
+    );
+    assert_eq!(fx.machine_switch("ApprovedRun", "Vendor"), None);
+    assert!(apply_machine_switch(&at, MachineKey::Run, "Vendor", Some(&off)).is_ok());
+    assert_eq!(fx.machine_switch("ApprovedRun", "Vendor"), Some(off));
+}
+
+#[test]
+fn tasks_and_services_are_refused() {
+    let fx = Fx::new();
+    for s in [StartupSource::ScheduledTask, StartupSource::Service] {
+        assert!(fx.changes.preview(s, "Anything").is_err());
+    }
 }

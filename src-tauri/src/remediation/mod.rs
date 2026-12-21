@@ -13,8 +13,8 @@ pub use files::{
     known_local_app_data, known_temp_dir, running_executables, time_ms as files_time_ms,
 };
 pub use startup_items::{
-    ChangeStatus, Locations, STARTUP_ITEM_OFF, StartupBefore, StartupChange, StartupChanges,
-    StartupPreview,
+    ChangeStatus, Locations, MachineError, MachineKey, MachineWriter, STARTUP_ITEM_OFF,
+    StartupBefore, StartupChange, StartupChanges, StartupPreview, apply_machine_switch,
 };
 
 use crate::settings::Mode;

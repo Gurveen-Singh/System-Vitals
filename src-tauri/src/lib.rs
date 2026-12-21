@@ -1,3 +1,4 @@
+pub mod admin;
 pub mod baseline;
 pub mod callwatch;
 pub mod classify;
@@ -86,6 +87,8 @@ struct AppState {
     ring: Mutex<VecDeque<Sample>>,
     store: Mutex<Option<store::Store>>,
     baseline: RwLock<Arc<Baseline>>,
+    /// Start-up timing, read through the administrator helper when the owner asks.
+    boot_timing: Mutex<Option<admin::BootTiming>>,
     /// Battery capacity figures, read by the sampler at start and hourly.
     battery: RwLock<Option<power::BatteryHealth>>,
     settings: RwLock<Settings>,
@@ -655,6 +658,50 @@ fn clear_history(state: tauri::State<'_, Shared>, approved_samples: i64) -> Resu
     Ok(removed)
 }
 
+/// Whether the administrator helper is installed, and how far it can be trusted.
+#[tauri::command(async)]
+fn admin_status() -> admin::HelperStatus {
+    #[cfg(windows)]
+    {
+        admin::helper_status()
+    }
+    #[cfg(not(windows))]
+    admin::HelperStatus {
+        available: false,
+        protected_location: false,
+        signed: false,
+        problem: Some("only on Windows".into()),
+    }
+}
+
+/// Reads start-up timing through the administrator helper (one Windows prompt). Read-only.
+#[tauri::command(async)]
+fn read_boot_timing(state: tauri::State<'_, Shared>) -> Result<admin::BootTiming, String> {
+    #[cfg(windows)]
+    {
+        let answer = admin::run(&admin::Request::BootTiming).map_err(|e| e.to_string())?;
+        let timing = answer
+            .boot
+            .filter(|_| answer.ok)
+            .ok_or_else(|| answer.message.clone())?;
+        if let Ok(mut b) = state.boot_timing.lock() {
+            *b = Some(timing.clone());
+        }
+        Ok(timing)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = state;
+        Err("only on Windows".into())
+    }
+}
+
+/// The start-up timing read last, if any (kept until the app closes).
+#[tauri::command]
+fn boot_timing(state: tauri::State<'_, Shared>) -> Option<admin::BootTiming> {
+    state.boot_timing.lock().ok().and_then(|b| b.clone())
+}
+
 #[tauri::command]
 fn battery_health(state: tauri::State<'_, Shared>) -> Option<power::BatteryHealth> {
     state.battery.read().ok().and_then(|b| *b)
@@ -809,11 +856,15 @@ pub fn run() {
                 store: Mutex::new(store),
                 baseline: RwLock::default(),
                 battery: RwLock::default(),
+                boot_timing: Mutex::default(),
                 settings: RwLock::new(settings),
                 settings_path,
                 settings_warning: Mutex::new(warning),
                 log_file,
-                remediation: open_remediation(app.path().app_local_data_dir()),
+                remediation: open_remediation(app.path().app_local_data_dir()).inspect(|e| {
+                    // Switches for all users are written by the administrator helper.
+                    e.startup.set_machine_writer(Box::new(admin::HelperWriter));
+                }),
             });
             app.manage(state.clone());
             // Start the slow reports now, so they are usually ready by the first analysis.
@@ -829,6 +880,9 @@ pub fn run() {
             history,
             analyze_now,
             battery_health,
+            admin_status,
+            read_boot_timing,
+            boot_timing,
             trend,
             saved_sample_count,
             clear_history,

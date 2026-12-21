@@ -39,6 +39,11 @@
 - Startup page: each running startup program's memory, CPU time, average processor share and start time; rule
   `STARTUP-HEAVY-001` names heavy third-party ones and points to turning them off. Services running as SYSTEM
   cannot be measured without administrator rights and say so.
+- Installers: NSIS and MSI from `npm run bundle`, per-machine into Program Files, helper included once (checked in
+  the MSI file table and the NSIS script; not yet installed on a test machine). Not signed.
+- Administrator helper (docs/elevation-plan.md): one allowlisted action per Windows prompt, answers over a checked
+  named pipe. Start-up timing read through it (manual test with a real prompt: 85 start-ups read); all-users
+  startup items turned off and on through it (tested against throwaway keys only).
 - Clean-up of browser (Chrome, Edge, Brave, Firefox) and package (npm, pip, Yarn) caches, approved with the
   owner's three choices: no age limit while the program is closed, the two-step holding flow, that scope.
 - Before/after for startup changes: measurements saved when a program is turned off, compared on Activity after the
@@ -76,7 +81,8 @@
 - Verify the blue screen, service, driver, disk and hardware event paths on a machine that has such events.
 - Startup impact in the first minutes after sign-in (Task Manager's figure) needs a log that requires
   administrator rights; the Startup page shows each program's cost since it started instead.
-- Phase 5 remainder: more fixes (startup items for all users, tasks and services need elevation), administrator elevation, before/after performance comparison.
+- Phase 5 remainder: more fixes (scheduled tasks and services; C:\Windows\Temp and the Windows Update cache through
+  the helper, each with its own plan), before/after performance comparison.
 - Turning a startup item off has only been run against a throwaway registry key, never on a real item: both of
   this machine's own items (Discord, Docker Desktop) are already off. Its first real use is the owner's.
 - First real clean-up on the owner's machine has not been run (it needs their approval).

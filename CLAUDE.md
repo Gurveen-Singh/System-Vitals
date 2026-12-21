@@ -15,6 +15,8 @@ Default mode is **Analyze Only**. The only code that changes the system is `reme
 - `cd src-tauri && cargo test --lib dev_report -- --ignored --nocapture` — this machine's WSL, Docker and dev processes.
 - `powershell -File scripts\crash-count.ps1 -Exe <test exe>` — count real crashes of the test executable.
 - `cd src-tauri && cargo test --lib classification_report -- --ignored --nocapture` — classify this machine's processes.
+- `npm run bundle` — installers (NSIS `.exe` and `.msi` in `src-tauri/target/release/bundle/`), per-machine into
+  Program Files, with the administrator helper beside the app (Tauri bundles every binary of the crate).
 - `npx tsc --noEmit`, `npm run lint` (ESLint with React hook rules) and `npm run build` — frontend checks.
 - On this machine `cargo` is at `%USERPROFILE%\.cargo\bin`; add it to PATH in PowerShell (Git Bash does not pick it up).
 
@@ -43,6 +45,10 @@ Default mode is **Analyze Only**. The only code that changes the system is `reme
 - `trend.rs` — saved history condensed into time buckets for the History page (`trend` command).
 - `power.rs` (power state, battery health, rules, pure) and `power_collect.rs` (GetSystemPowerStatus, active plan,
   power-mode registry values, battery IOCTL).
+- `admin.rs` and `src/bin/system-vitals-admin.rs` — administrator helper (docs/elevation-plan.md): one allowlisted
+  action per Windows prompt (start-up timing; machine-wide startup switches via `apply_machine_switch`), answer
+  over a named pipe checked against the helper's process ID. The app never runs elevated. Tests use a fake
+  `MachineWriter` that runs the helper's own checks against throwaway HKCU keys.
 - `callwatch.rs` — logs (command name and count only) page calls made while minimized.
 - `tauri.conf.json` runs WebView2 with `--disable-gpu` (saves about 27 MB; docs/benchmarks.md). The option replaces
   Tauri's default browser arguments, so the config repeats `--disable-features=...`; keep both.
@@ -82,5 +88,5 @@ Default mode is **Analyze Only**. The only code that changes the system is `reme
 ## Known limitations
 - CPU temperature is always `Unsupported` (no reliable unprivileged source yet).
 - "Pages Input/sec" is used as the hard-fault proxy; it also counts file-backed reads, so it can overstate paging.
-- Boot duration is not available without administrator rights; sign-in time is measured instead.
+- Boot duration needs administrator rights: it is read through the helper only when the owner asks (one prompt).
 - Docker data needs Docker Desktop running. The AI assistant is not implemented yet.

@@ -23,6 +23,8 @@ React page in WebView2 that only displays and asks. All logic that decides anyth
   default); short-lived report threads (`startup-report`, `event-log-report`, `developer-report`), started at launch
   and when a report is older than its maximum age; a storage-scan thread when the user asks for a scan; Tauri's
   async pool for commands marked `async`.
+- **Administrator helper** (`system-vitals-admin.exe`, `src/bin/`, `admin.rs`), started through the Windows prompt
+  for one approved action at a time, then exits (SECURITY.md).
 - **WebView2 processes.** Browser, renderer (the page), GPU (software drawing, `--disable-gpu`), network, storage
   and crash handler. Most of the app's memory is here (docs/benchmarks.md).
 

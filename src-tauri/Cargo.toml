@@ -4,6 +4,8 @@ version = "0.1.0"
 description = "Windows performance diagnostics and root-cause analysis"
 authors = ["System Vitals contributors"]
 edition = "2024"
+# Two programs: the app, and the administrator helper it starts for approved actions.
+default-run = "system-vitals"
 
 [lib]
 name = "system_vitals_lib"

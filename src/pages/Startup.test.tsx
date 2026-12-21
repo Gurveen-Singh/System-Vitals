@@ -45,10 +45,13 @@ vi.mock("../api/client", () => ({
     startup: async () => report,
     settings: async () => ({ settings: { mode } }),
     previewStartupChange: async (source: string, name: string) => ({
-      handler: { id: "startupItemOff", title: "t", changes: "c", undoable: true, requiresAdmin: false },
+      handler: { id: "startupItemOff", title: "t", changes: "c", undoable: true, requiresAdmin: source === "runKeyMachine" },
       source, name, details: "C:\\Apps\\chat.exe --tray", fingerprint: "fp1",
     }),
     turnOffStartupItem: (s: string, n: string, f: string) => turnOff(s, n, f),
+    bootTiming: async () => null,
+    readBootTiming: async () => ({ boots: [{ atMs: Date.UTC(2026, 11, 20, 8), bootMs: 41_000, mainPathMs: 21_000, postBootMs: 20_000 }], delays: [], readMs: 0 }),
+    adminStatus: async () => ({ available: true, protectedLocation: false, signed: false, problem: null }),
   },
 }));
 beforeEach(() => { mode = "guided"; turnOff.mockClear(); });
@@ -87,7 +90,8 @@ it("offers Turn off only for the user's own programs that are on", async () => {
   await screen.findByText("Chat app");
   expect(screen.getByRole("button", { name: "Turn off Chat app" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Turn off Old helper" })).toBeNull(); // already off
-  expect(screen.queryByRole("button", { name: "Turn off Machine tool" })).toBeNull(); // needs administrator
+  // Programs for all users can be turned off too, with Windows' administrator prompt.
+  expect(screen.getByRole("button", { name: "Turn off Machine tool" })).toBeTruthy();
 });
 
 it("changes nothing until the program is reviewed and approved", async () => {
@@ -111,4 +115,18 @@ it("cannot change anything in Analyze Only mode", async () => {
   expect(await screen.findByText(/Analyze Only mode/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Turn off" })).toBeNull();
   expect(screen.queryByRole("checkbox", { name: /I approve/ })).toBeNull();
+});
+
+it("reads start-up times only when asked", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Read start-up times" }));
+  expect(await screen.findByText("41 s")).toBeTruthy();
+  expect(screen.getByText("21 s")).toBeTruthy();
+});
+
+it("warns before an all-users change that Windows will ask for permission", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Turn off Machine tool" }));
+  expect(await screen.findByText(/Windows will ask for administrator permission/)).toBeTruthy();
+  expect(await screen.findByText(/cannot be checked against tampering/)).toBeTruthy();
 });

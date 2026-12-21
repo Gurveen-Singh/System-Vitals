@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import type { StartupItem, StartupSource, StartupTrigger } from "../api/types";
 import { fmtBytes } from "../components/Bits";
+import BootTimes from "../components/BootTimes";
 import TurnOffStartup, { canTurnOff } from "../components/TurnOffStartup";
 
 const SOURCE: Record<StartupSource, string> = {
@@ -108,10 +109,7 @@ export default function Startup() {
               note={r.unexpectedShutdowns[0] ? `Last 30 days; latest ${when(r.unexpectedShutdowns[0])}` : "Last 30 days"}
             />
           </section>
-          <p className="text-xs text-slate-500">
-            Time from switching on to the sign-in screen is not shown: Windows only records it in a log that needs
-            administrator rights.
-          </p>
+          <BootTimes />
 
           <section>
             <h3 className="mb-2 text-sm font-medium">Recent sign-ins</h3>
@@ -195,8 +193,9 @@ export default function Startup() {
               <TurnOffStartup key={`${reviewing.source}:${reviewing.name}`} item={reviewing} onClose={() => setReviewing(null)} />
             )}
             <p className="mt-2 text-xs text-slate-500">
-              You can turn off your own startup programs here, after reviewing and approving each one. Items for all
-              users, scheduled tasks and services are shown but cannot be changed from System Vitals yet.
+              You can turn off startup programs here, after reviewing and approving each one; for programs that start
+              for all users, Windows asks for administrator permission. Scheduled tasks and services are shown but
+              cannot be changed from System Vitals yet.
             </p>
           </section>
         </>

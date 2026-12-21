@@ -44,6 +44,7 @@ const STARTUP_REASON: Record<NonNullable<StartupChange["reason"]>, string> = {
   accessDenied: "Windows denied access",
   interrupted: "interrupted before it finished",
   notVerified: "the change did not read back as written",
+  declined: "the Windows administrator prompt was declined",
   failed: "Windows reported an error",
 };
 

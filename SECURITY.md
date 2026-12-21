@@ -12,6 +12,7 @@ approves that specific action:
 | Move old temporary files to a holding folder | the signed-in user's temp folder; files created **and** modified 15+ days ago | restore |
 | Delete held files for good | files of one recorded clean-up; a second approval naming the count | none (deliberately separate) |
 | Move browser and package caches to a holding folder | cache folders of closed browsers and of npm, pip and Yarn | restore |
+| Turn a startup program for all users off (administrator prompt) | one `HKLM` `StartupApproved` value of an existing all-users startup entry | turn back on (another prompt); earlier value restored exactly |
 | Turn a startup program off | one per-user `StartupApproved` value (Task Manager's switch) | turn back on; earlier value restored exactly |
 
 Everything else is read-only. The app also deletes its own old samples and log files (retention), and all of its
@@ -23,7 +24,21 @@ changed). It never deletes the user's files that way. Details and the safety mat
 - Delete personal files, Docker volumes, WSL distributions or disks, databases or source code.
 - Turn off Defender, the firewall or the page file.
 - Act without approval, or in an unattended/automatic mode (none exists).
-- Use administrator rights. It never asks for elevation; items that need it are shown, not changed.
+- Run with administrator rights. The app itself never does; see "Administrator actions" below.
+
+## Administrator actions
+The app never runs elevated. For an approved action that needs administrator rights it starts
+`system-vitals-admin.exe` (next to the app) through the normal Windows prompt; nothing happens unless the prompt is
+accepted, and each action has its own prompt. No service or scheduled task exists, and nothing stays elevated.
+- The helper does only what is compiled into it: read start-up timing, or set or remove one machine-wide startup
+  switch. It parses its arguments itself (names as hex, a fixed pipe-name pattern) and refuses anything else.
+- A switch is written only for an existing all-users startup entry of that name, and only a value of up to 64
+  bytes; no other key or value can be reached through it.
+- Its answer goes back through a named pipe the app created; the app accepts it only from the helper's own process
+  (client process ID), rejects remote clients, and reads at most 1 MB.
+- A signed app refuses a helper not signed by the same publisher. Installed under Program Files, the helper can
+  only be replaced by an administrator; a copy run from a user folder is flagged in the interface.
+- The record of a change is written before the helper starts; after a crash, the registry decides.
 
 ## Trust boundaries
 - **The page is less trusted than the backend.** It can only call the app's own commands and listen for its
@@ -58,4 +73,5 @@ This is a personal project without a security contact yet. Report issues private
 than in a public issue.
 
 ## Not yet done
-No code signing, installer review, or external security review (Phase 7 in ROADMAP.md).
+No code signing (installers and programs show "unknown publisher" until the owner's certificate is configured;
+see CONTRIBUTING.md), installer review, or external security review (Phase 7 in ROADMAP.md).

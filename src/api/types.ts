@@ -2,6 +2,9 @@
 // ./generated, so they cannot drift from it: never edit those files, change the Rust type and re-run
 // `cd src-tauri && cargo test --lib export_bindings`, then `npx tsc --noEmit`.
 export type { BatteryHealth } from "./generated/BatteryHealth";
+export type { BootDelay } from "./generated/BootDelay";
+export type { BootRecord } from "./generated/BootRecord";
+export type { BootTiming } from "./generated/BootTiming";
 export type { CacheEntry } from "./generated/CacheEntry";
 export type { CachePreview } from "./generated/CachePreview";
 export type { Category } from "./generated/Category";
@@ -28,6 +31,7 @@ export type { HandlerInfo } from "./generated/HandlerInfo";
 export type { HealthEvent } from "./generated/HealthEvent";
 export type { HealthKind } from "./generated/HealthKind";
 export type { HealthReport } from "./generated/HealthReport";
+export type { HelperStatus } from "./generated/HelperStatus";
 export type { HistoryPoint } from "./generated/HistoryPoint";
 export type { ItemStatus } from "./generated/ItemStatus";
 export type { Location } from "./generated/Location";

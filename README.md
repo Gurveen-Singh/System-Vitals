@@ -10,6 +10,11 @@ Status: early vertical slice (monitoring + root-cause engine). See [ROADMAP.md](
 ## Prerequisites
 Node 20+, Rust (stable, MSVC), Visual Studio Build Tools ("Desktop development with C++"), WebView2 runtime.
 
+## Install
+`npm run bundle` builds `System Vitals_<version>_x64-setup.exe` (NSIS) and an `.msi` in
+`src-tauri/target/release/bundle/`. Both install for all users into Program Files (administrator permission is
+needed to install). They are not code-signed yet, so Windows shows "unknown publisher".
+
 ## Develop
 ```
 npm install
@@ -39,6 +44,9 @@ Checks: `cargo test --lib`, `cargo clippy --all-targets -- -D warnings` (in `src
   second approval. Nothing is deleted without your approval ([docs/remediation.md](docs/remediation.md)).
 - Clean-up of browser and package caches (Guided mode): only cache folders of closed programs; restore, or delete for
   good with a second approval.
+- Start-up time as Windows measures it, and what slowed it, read on request through an administrator prompt.
+- Turn off a startup program for all users (Windows asks for administrator permission; the app itself never runs
+  elevated).
 - Turn off one of your own startup programs (Guided mode): review, approve, and turn it back on from Activity or
   Task Manager. Nothing is uninstalled or deleted ([docs/remediation.md](docs/remediation.md)).
 - Settings: clear saved history (confirmation names how many samples).

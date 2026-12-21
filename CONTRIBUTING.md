@@ -21,6 +21,13 @@ npm run build
 After changing sampling or anything the page polls, build a release (`npm run tauri build -- --no-bundle`), run
 `scripts/benchmark.ps1 -Maximize` and record the result in docs/benchmarks.md.
 
+## Installers
+`npm run bundle` builds an NSIS installer and an MSI in `src-tauri/target/release/bundle/`. Both install for all
+users into Program Files, which keeps the administrator helper where only administrators can replace it.
+Installers are not signed yet. To sign, set `bundle.windows.certificateThumbprint` (a code-signing certificate in
+the Windows certificate store) and `bundle.windows.timestampUrl` in `src-tauri/tauri.conf.json`, or a
+`bundle.windows.signCommand`; once the app is signed, it refuses a helper that is not signed by the same publisher.
+
 ## Rules
 CLAUDE.md lists the rules the code relies on; read it first. The most important:
 - Never invent a reading. Unavailable data is `Unsupported` or `Unavailable`, and it never lowers the score.

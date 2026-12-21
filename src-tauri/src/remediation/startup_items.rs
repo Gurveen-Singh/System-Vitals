@@ -2,8 +2,9 @@
 //!
 //! This uses the per-user switch that Task Manager's Startup tab uses (the `StartupApproved`
 //! registry keys). It deletes nothing: the program stays installed, its Run entry or shortcut
-//! is untouched, and a program that is already running keeps running. Only items of the
-//! signed-in user are handled; items for all users need administrator rights.
+//! is untouched, and a program that is already running keeps running. The signed-in user's
+//! items are switched directly; items for all users need administrator rights, so their
+//! switch is written by the administrator helper (`MachineWriter`, docs/elevation-plan.md).
 //!
 //! The previous state of the switch is saved before it is changed, so turning back on restores
 //! it exactly, including "no entry".
@@ -11,11 +12,12 @@ use super::journal::{from_text, to_text};
 use super::{HandlerInfo, lock, require_guided};
 use crate::settings::Mode;
 use crate::startup::{StartupSource, switch_is_on};
-use crate::winreg::{self, HKEY_CURRENT_USER};
+use crate::winreg::{self, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::RwLock;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Registry::*;
 use windows::core::PCWSTR;
@@ -26,7 +28,89 @@ const APPROVED_RUN: &str =
 const APPROVED_FOLDER: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder";
 const STARTUP_FOLDER: &str = r"Microsoft\Windows\Start Menu\Programs\Startup";
+const RUN_32: &str = r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run";
+const APPROVED_RUN_32: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run32";
 const HANDLER: &str = "startupItemOff";
+/// Earlier switch values put back by the helper are at most this long (Windows writes 12).
+const MAX_SWITCH_BYTES: usize = 64;
+
+/// Which registry hive a switch lives in. Tests use the current user's hive for both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Root {
+    CurrentUser,
+    LocalMachine,
+}
+
+impl Root {
+    fn hkey(self) -> HKEY {
+        match self {
+            Root::CurrentUser => HKEY_CURRENT_USER,
+            Root::LocalMachine => HKEY_LOCAL_MACHINE,
+        }
+    }
+}
+
+/// The three machine-wide switches. The administrator helper accepts only these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MachineKey {
+    Run,
+    Run32,
+    StartupFolder,
+}
+
+impl MachineKey {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MachineKey::Run => "run",
+            MachineKey::Run32 => "run32",
+            MachineKey::StartupFolder => "folder",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "run" => Some(MachineKey::Run),
+            "run32" => Some(MachineKey::Run32),
+            "folder" => Some(MachineKey::StartupFolder),
+            _ => None,
+        }
+    }
+}
+
+/// Why a machine-wide switch could not be written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MachineError {
+    /// The owner said no to the Windows administrator prompt.
+    Declined,
+    Failed(String),
+}
+
+/// Writes machine-wide switches. The real one starts the administrator helper; nothing is
+/// written without the Windows prompt being accepted.
+pub trait MachineWriter: Send + Sync {
+    /// Sets (`Some`) or removes (`None`) the switch `name` of `key`.
+    fn set(&self, key: MachineKey, name: &str, data: Option<&[u8]>) -> Result<(), MachineError>;
+}
+
+/// Used until the app installs the helper-backed writer.
+struct NoMachineWriter;
+
+impl MachineWriter for NoMachineWriter {
+    fn set(&self, _: MachineKey, _: &str, _: Option<&[u8]>) -> Result<(), MachineError> {
+        Err(MachineError::Failed(
+            "the administrator helper is not available".into(),
+        ))
+    }
+}
+
+pub const STARTUP_ITEM_OFF_ALL_USERS: HandlerInfo = HandlerInfo {
+    id: "startupItemOffAllUsers",
+    title: "Turn off a startup program for all users",
+    changes: "Tells Windows not to start this program when anyone signs in (the switch on Task Manager's Startup tab). Windows asks for administrator permission. Nothing is deleted or uninstalled, and a program that is already running keeps running.",
+    undoable: true,
+    requires_admin: true,
+};
 
 pub const STARTUP_ITEM_OFF: HandlerInfo = HandlerInfo {
     id: HANDLER,
@@ -43,6 +127,13 @@ pub struct Locations {
     approved_run: String,
     approved_folder: String,
     startup_folder: Option<PathBuf>,
+    machine_root: Root,
+    machine_run: String,
+    machine_run32: String,
+    machine_approved_run: String,
+    machine_approved_run32: String,
+    machine_approved_folder: String,
+    machine_folder: Option<PathBuf>,
 }
 
 impl Locations {
@@ -53,6 +144,22 @@ impl Locations {
             approved_folder: APPROVED_FOLDER.into(),
             startup_folder: std::env::var_os("APPDATA")
                 .map(|a| PathBuf::from(a).join(STARTUP_FOLDER)),
+            machine_root: Root::LocalMachine,
+            machine_run: RUN.into(),
+            machine_run32: RUN_32.into(),
+            machine_approved_run: APPROVED_RUN.into(),
+            machine_approved_run32: APPROVED_RUN_32.into(),
+            machine_approved_folder: APPROVED_FOLDER.into(),
+            machine_folder: std::env::var_os("ProgramData")
+                .map(|a| PathBuf::from(a).join(STARTUP_FOLDER)),
+        }
+    }
+
+    fn machine_approved(&self, key: MachineKey) -> &str {
+        match key {
+            MachineKey::Run => &self.machine_approved_run,
+            MachineKey::Run32 => &self.machine_approved_run32,
+            MachineKey::StartupFolder => &self.machine_approved_folder,
         }
     }
 
@@ -62,7 +169,14 @@ impl Locations {
             run: format!(r"{key}\Run"),
             approved_run: format!(r"{key}\ApprovedRun"),
             approved_folder: format!(r"{key}\ApprovedFolder"),
+            machine_folder: Some(folder.with_file_name("machine-startup")),
             startup_folder: Some(folder),
+            machine_root: Root::CurrentUser,
+            machine_run: format!(r"{key}\Machine\Run"),
+            machine_run32: format!(r"{key}\Machine\Run32"),
+            machine_approved_run: format!(r"{key}\Machine\ApprovedRun"),
+            machine_approved_run32: format!(r"{key}\Machine\ApprovedRun32"),
+            machine_approved_folder: format!(r"{key}\Machine\ApprovedFolder"),
         }
     }
 }
@@ -86,6 +200,8 @@ pub enum ChangeReason {
     Interrupted,
     /// The switch did not read back as written.
     NotVerified,
+    /// The Windows administrator prompt was declined.
+    Declined,
     Failed,
 }
 
@@ -132,6 +248,7 @@ pub struct StartupChange {
 pub struct StartupChanges {
     conn: Mutex<Connection>,
     at: Locations,
+    machine: RwLock<Box<dyn MachineWriter>>,
     /// Held while a change is made: one at a time.
     busy: Mutex<()>,
 }
@@ -157,6 +274,7 @@ fn explain(reason: ChangeReason) -> &'static str {
         ChangeReason::AccessDenied => "Windows denied access to the switch",
         ChangeReason::Interrupted => "it was interrupted",
         ChangeReason::NotVerified => "the switch did not read back as written",
+        ChangeReason::Declined => "the Windows administrator prompt was declined",
         ChangeReason::Failed => "Windows reported an error",
     }
 }
@@ -169,13 +287,18 @@ fn off_bytes(now_ms: i64) -> Vec<u8> {
     v
 }
 
+#[cfg(test)]
 fn write_value(path: &str, name: &str, data: &[u8]) -> Result<(), WIN32_ERROR> {
+    write_value_in(Root::CurrentUser, path, name, data)
+}
+
+fn write_value_in(root: Root, path: &str, name: &str, data: &[u8]) -> Result<(), WIN32_ERROR> {
     let (p, n) = (wide(path), wide(name));
     let mut key = HKEY::default();
     // SAFETY: the buffers outlive the calls; the key is closed before returning.
     unsafe {
         let r = RegCreateKeyExW(
-            HKEY_CURRENT_USER,
+            root.hkey(),
             PCWSTR(p.as_ptr()),
             None,
             PCWSTR::null(),
@@ -198,13 +321,13 @@ fn write_value(path: &str, name: &str, data: &[u8]) -> Result<(), WIN32_ERROR> {
 }
 
 /// Removes a value; a value or key that is not there counts as done.
-fn delete_value(path: &str, name: &str) -> Result<(), WIN32_ERROR> {
+fn delete_value_in(root: Root, path: &str, name: &str) -> Result<(), WIN32_ERROR> {
     let (p, n) = (wide(path), wide(name));
     let mut key = HKEY::default();
     // SAFETY: the buffers outlive the calls; the key is closed before returning.
     unsafe {
         let r = RegOpenKeyExW(
-            HKEY_CURRENT_USER,
+            root.hkey(),
             PCWSTR(p.as_ptr()),
             None,
             KEY_SET_VALUE | KEY_WOW64_64KEY,
@@ -226,8 +349,13 @@ fn delete_value(path: &str, name: &str) -> Result<(), WIN32_ERROR> {
 }
 
 /// The switch as stored, or `None` if there is no entry for the name.
+#[cfg(test)]
 fn read_switch(path: &str, name: &str) -> Result<Option<Vec<u8>>, String> {
-    let all = winreg::values(HKEY_CURRENT_USER, path)
+    read_switch_in(Root::CurrentUser, path, name)
+}
+
+fn read_switch_in(root: Root, path: &str, name: &str) -> Result<Option<Vec<u8>>, String> {
+    let all = winreg::values(root.hkey(), path)
         .map_err(|e| format!("could not read the startup switches (error {})", e.0))?;
     Ok(all
         .into_iter()
@@ -239,7 +367,10 @@ fn read_switch(path: &str, name: &str) -> Result<Option<Vec<u8>>, String> {
 struct Found {
     /// Name of its entry in the switch key.
     switch_name: String,
+    root: Root,
     switch_path: String,
+    /// Set for items for all users, whose switch the helper writes.
+    machine_key: Option<MachineKey>,
     details: String,
     fingerprint: String,
 }
@@ -274,91 +405,214 @@ impl StartupChanges {
             conn.execute_batch("ALTER TABLE startup_changes ADD COLUMN before_json TEXT")
                 .map_err(db)?;
         }
+        // Added with items for all users: which machine-wide switch (run, run32, folder).
+        let has_key: bool = conn
+            .prepare("SELECT 1 FROM pragma_table_info('startup_changes') WHERE name = 'switch_key'")
+            .and_then(|mut st| st.exists([]))
+            .map_err(db)?;
+        if !has_key {
+            conn.execute_batch("ALTER TABLE startup_changes ADD COLUMN switch_key TEXT")
+                .map_err(db)?;
+        }
         let s = Self {
             conn: Mutex::new(conn),
             at,
+            machine: RwLock::new(Box::new(NoMachineWriter)),
             busy: Mutex::new(()),
         };
         s.reconcile()?;
         Ok(s)
     }
 
-    fn switch_path(&self, source: StartupSource) -> Option<&str> {
-        match source {
-            StartupSource::RunKeyUser => Some(&self.at.approved_run),
-            StartupSource::StartupFolderUser => Some(&self.at.approved_folder),
+    /// Where an item's switch lives: (hive, key path, machine key for the helper).
+    fn switch_of(
+        &self,
+        source: StartupSource,
+        machine_key: Option<MachineKey>,
+    ) -> Option<(Root, String, Option<MachineKey>)> {
+        match (source, machine_key) {
+            (StartupSource::RunKeyUser, _) => {
+                Some((Root::CurrentUser, self.at.approved_run.clone(), None))
+            }
+            (StartupSource::StartupFolderUser, _) => {
+                Some((Root::CurrentUser, self.at.approved_folder.clone(), None))
+            }
+            (StartupSource::RunKeyMachine | StartupSource::StartupFolderAllUsers, Some(k)) => {
+                Some((
+                    self.at.machine_root,
+                    self.at.machine_approved(k).into(),
+                    Some(k),
+                ))
+            }
             _ => None,
         }
     }
 
+    /// The Run entry named `name` in `path` of `root`: (value name, command), if exactly one.
+    fn run_entry(root: Root, path: &str, name: &str) -> Result<Option<(String, String)>, String> {
+        let all = winreg::values(root.hkey(), path)
+            .map_err(|e| format!("could not read the Run key (error {})", e.0))?;
+        let mut hits = all.into_iter().filter(|(n, kind, _)| {
+            n.eq_ignore_ascii_case(name) && (*kind == REG_SZ.0 || *kind == REG_EXPAND_SZ.0)
+        });
+        let Some((value, _, data)) = hits.next() else {
+            return Ok(None);
+        };
+        if hits.next().is_some() {
+            return Err("More than one entry has that name; nothing was changed.".into());
+        }
+        Ok(Some((value, winreg::text(&data))))
+    }
+
+    /// The shortcut named `name` in a Startup folder: (file name, path, fingerprint).
+    fn folder_entry(
+        folder: Option<&PathBuf>,
+        name: &str,
+    ) -> Result<(String, String, String), String> {
+        let folder = folder.ok_or("The Startup folder could not be located.")?;
+        let entries = std::fs::read_dir(folder)
+            .map_err(|e| format!("could not read the Startup folder: {e}"))?;
+        let mut hits: Vec<_> = entries
+            .flatten()
+            .filter(|e| {
+                let file = e.file_name().to_string_lossy().into_owned();
+                file.trim_end_matches(".lnk").eq_ignore_ascii_case(name)
+                    && e.file_type().is_ok_and(|t| t.is_file())
+            })
+            .collect();
+        let entry = hits.pop().ok_or("That startup entry no longer exists.")?;
+        if !hits.is_empty() {
+            return Err("More than one entry has that name; nothing was changed.".into());
+        }
+        let meta = entry
+            .metadata()
+            .map_err(|e| format!("could not read the shortcut: {e}"))?;
+        let path = entry.path().to_string_lossy().into_owned();
+        let modified = super::files_time_ms(meta.modified()).unwrap_or(0);
+        let fingerprint = format!("folder:{path}|{}|{modified}", meta.len());
+        Ok((
+            entry.file_name().to_string_lossy().into_owned(),
+            path,
+            fingerprint,
+        ))
+    }
+
     /// The item named `name` of this source, as it is now.
     fn find(&self, source: StartupSource, name: &str) -> Result<Found, String> {
-        let Some(switch_path) = self.switch_path(source) else {
-            return Err("Only your own startup items can be changed. Items for all users, scheduled tasks and services need administrator rights, which System Vitals does not use yet.".into());
-        };
         match source {
             StartupSource::RunKeyUser => {
-                let all = winreg::values(HKEY_CURRENT_USER, &self.at.run)
-                    .map_err(|e| format!("could not read the Run key (error {})", e.0))?;
-                let mut hits = all.into_iter().filter(|(n, kind, _)| {
-                    n.eq_ignore_ascii_case(name) && (*kind == REG_SZ.0 || *kind == REG_EXPAND_SZ.0)
-                });
-                let (value, _, data) = hits.next().ok_or("That startup entry no longer exists.")?;
-                if hits.next().is_some() {
-                    return Err("More than one entry has that name; nothing was changed.".into());
-                }
-                let command = winreg::text(&data);
+                let (value, command) = Self::run_entry(Root::CurrentUser, &self.at.run, name)?
+                    .ok_or("That startup entry no longer exists.")?;
                 Ok(Found {
                     switch_name: value,
-                    switch_path: switch_path.into(),
+                    root: Root::CurrentUser,
+                    switch_path: self.at.approved_run.clone(),
+                    machine_key: None,
                     fingerprint: format!("run:{command}"),
                     details: command,
                 })
             }
             StartupSource::StartupFolderUser => {
-                let folder = self
-                    .at
-                    .startup_folder
-                    .as_ref()
-                    .ok_or("The Startup folder could not be located.")?;
-                let entries = std::fs::read_dir(folder)
-                    .map_err(|e| format!("could not read the Startup folder: {e}"))?;
-                let mut hits: Vec<_> = entries
-                    .flatten()
-                    .filter(|e| {
-                        let file = e.file_name().to_string_lossy().into_owned();
-                        file.trim_end_matches(".lnk").eq_ignore_ascii_case(name)
-                            && e.file_type().is_ok_and(|t| t.is_file())
-                    })
-                    .collect();
-                let entry = hits.pop().ok_or("That startup entry no longer exists.")?;
-                if !hits.is_empty() {
-                    return Err("More than one entry has that name; nothing was changed.".into());
-                }
-                let meta = entry
-                    .metadata()
-                    .map_err(|e| format!("could not read the shortcut: {e}"))?;
-                let path = entry.path().to_string_lossy().into_owned();
-                let modified = super::files_time_ms(meta.modified()).unwrap_or(0);
+                let (file, path, fingerprint) =
+                    Self::folder_entry(self.at.startup_folder.as_ref(), name)?;
                 Ok(Found {
-                    switch_name: entry.file_name().to_string_lossy().into_owned(),
-                    switch_path: switch_path.into(),
-                    fingerprint: format!("folder:{path}|{}|{modified}", meta.len()),
+                    switch_name: file,
+                    root: Root::CurrentUser,
+                    switch_path: self.at.approved_folder.clone(),
+                    machine_key: None,
+                    fingerprint,
                     details: path,
                 })
             }
-            _ => unreachable!("sources without a switch return above"),
+            StartupSource::RunKeyMachine => {
+                let root = self.at.machine_root;
+                let in64 = Self::run_entry(root, &self.at.machine_run, name)?;
+                let in32 = Self::run_entry(root, &self.at.machine_run32, name)?;
+                let (key, (value, command)) = match (in64, in32) {
+                    (Some(e), None) => (MachineKey::Run, e),
+                    (None, Some(e)) => (MachineKey::Run32, e),
+                    (Some(_), Some(_)) => {
+                        return Err(
+                            "More than one entry has that name; nothing was changed.".into()
+                        );
+                    }
+                    (None, None) => return Err("That startup entry no longer exists.".into()),
+                };
+                Ok(Found {
+                    switch_name: value,
+                    root,
+                    switch_path: self.at.machine_approved(key).into(),
+                    machine_key: Some(key),
+                    fingerprint: format!("{}:{command}", key.as_str()),
+                    details: command,
+                })
+            }
+            StartupSource::StartupFolderAllUsers => {
+                let (file, path, fingerprint) =
+                    Self::folder_entry(self.at.machine_folder.as_ref(), name)?;
+                Ok(Found {
+                    switch_name: file,
+                    root: self.at.machine_root,
+                    switch_path: self.at.machine_approved_folder.clone(),
+                    machine_key: Some(MachineKey::StartupFolder),
+                    fingerprint,
+                    details: path,
+                })
+            }
+            StartupSource::ScheduledTask | StartupSource::Service => {
+                Err("Scheduled tasks and services cannot be changed from System Vitals yet.".into())
+            }
         }
+    }
+
+    /// Writes (`Some`) or removes (`None`) a switch: directly for the user's own items, through
+    /// the administrator helper for items for all users.
+    fn write(
+        &self,
+        root: Root,
+        path: &str,
+        machine_key: Option<MachineKey>,
+        name: &str,
+        data: Option<&[u8]>,
+    ) -> Result<(), ChangeReason> {
+        match machine_key {
+            Some(key) => {
+                let writer = self.machine.read().unwrap_or_else(|e| e.into_inner());
+                writer.set(key, name, data).map_err(|e| match e {
+                    MachineError::Declined => ChangeReason::Declined,
+                    MachineError::Failed(msg) => {
+                        log::warn!("administrator helper: {}", msg.len());
+                        ChangeReason::Failed
+                    }
+                })
+            }
+            None => match data {
+                Some(d) => write_value_in(root, path, name, d),
+                None => delete_value_in(root, path, name),
+            }
+            .map_err(reason_of),
+        }
+    }
+
+    /// Replaces the writer for machine-wide switches (the app installs the helper-backed one).
+    pub fn set_machine_writer(&self, w: Box<dyn MachineWriter>) {
+        *self.machine.write().unwrap_or_else(|e| e.into_inner()) = w;
     }
 
     /// Shows what turning the item off would change. Changes nothing.
     pub fn preview(&self, source: StartupSource, name: &str) -> Result<StartupPreview, String> {
         let found = self.find(source, name)?;
-        if !switch_is_on(read_switch(&found.switch_path, &found.switch_name)?.as_deref()) {
+        if !switch_is_on(
+            read_switch_in(found.root, &found.switch_path, &found.switch_name)?.as_deref(),
+        ) {
             return Err("That program is already turned off.".into());
         }
         Ok(StartupPreview {
-            handler: STARTUP_ITEM_OFF,
+            handler: if found.machine_key.is_some() {
+                STARTUP_ITEM_OFF_ALL_USERS
+            } else {
+                STARTUP_ITEM_OFF
+            },
             source,
             name: name.into(),
             details: found.details,
@@ -384,7 +638,7 @@ impl StartupChanges {
                     .into(),
             );
         }
-        let previous = read_switch(&found.switch_path, &found.switch_name)?;
+        let previous = read_switch_in(found.root, &found.switch_path, &found.switch_name)?;
         if !switch_is_on(previous.as_deref()) {
             return Err("That program is already turned off.".into());
         }
@@ -394,13 +648,20 @@ impl StartupChanges {
             source,
             name,
             &found.switch_name,
+            found.machine_key,
             previous.as_deref(),
             &written,
         )?;
-        let wrote = write_value(&found.switch_path, &found.switch_name, &written);
+        let wrote = self.write(
+            found.root,
+            &found.switch_path,
+            found.machine_key,
+            &found.switch_name,
+            Some(&written),
+        );
         let verified = wrote.is_ok()
             && matches!(
-                read_switch(&found.switch_path, &found.switch_name),
+                read_switch_in(found.root, &found.switch_path, &found.switch_name),
                 Ok(Some(ref now)) if *now == written && !switch_is_on(Some(now.as_slice()))
             );
         if verified {
@@ -408,12 +669,17 @@ impl StartupChanges {
             log::info!("a startup program was turned off");
             return self.change(id);
         }
-        // Put the earlier state back before reporting the failure.
-        let _ = put_back(&found.switch_path, &found.switch_name, previous.as_deref());
-        let reason = match wrote {
-            Err(e) => reason_of(e),
-            Ok(()) => ChangeReason::NotVerified,
-        };
+        // Written but not as expected: put the earlier state back before reporting.
+        if wrote.is_ok() {
+            let _ = self.write(
+                found.root,
+                &found.switch_path,
+                found.machine_key,
+                &found.switch_name,
+                previous.as_deref(),
+            );
+        }
+        let reason = wrote.err().unwrap_or(ChangeReason::NotVerified);
         self.set_status(id, ChangeStatus::Failed, Some(reason))?;
         log::warn!("turning a startup program off failed");
         Err(format!(
@@ -429,22 +695,25 @@ impl StartupChanges {
         if row.status != ChangeStatus::TurnedOff {
             return Err("That program is not recorded as turned off by System Vitals.".into());
         }
-        let Some(switch_path) = self.switch_path(row.source).map(String::from) else {
+        let Some((root, path, machine_key)) = self.switch_of(row.source, row.machine_key) else {
             return Err("That kind of item can no longer be changed.".into());
         };
-        let current = read_switch(&switch_path, &row.switch_name)?;
+        let current = read_switch_in(root, &path, &row.switch_name)?;
         // Someone already turned it on (for example in Task Manager): nothing is written.
         if switch_is_on(current.as_deref()) {
             self.set_status(id, ChangeStatus::TurnedOn, None)?;
             return self.change(id);
         }
-        if let Err(e) = put_back(&switch_path, &row.switch_name, row.previous.as_deref()) {
-            return Err(format!(
-                "Could not turn it back on: {}.",
-                explain(reason_of(e))
-            ));
+        if let Err(reason) = self.write(
+            root,
+            &path,
+            machine_key,
+            &row.switch_name,
+            row.previous.as_deref(),
+        ) {
+            return Err(format!("Could not turn it back on: {}.", explain(reason)));
         }
-        let now = read_switch(&switch_path, &row.switch_name)?;
+        let now = read_switch_in(root, &path, &row.switch_name)?;
         if !switch_is_on(now.as_deref()) {
             return Err(format!(
                 "Could not turn it back on: {}.",
@@ -498,8 +767,8 @@ impl StartupChanges {
         for id in ids {
             let row = self.row(id)?;
             let now = self
-                .switch_path(row.source)
-                .and_then(|p| read_switch(p, &row.switch_name).ok().flatten());
+                .switch_of(row.source, row.machine_key)
+                .and_then(|(root, p, _)| read_switch_in(root, &p, &row.switch_name).ok().flatten());
             if now.as_deref() == Some(row.written.as_slice()) {
                 self.set_status(id, ChangeStatus::TurnedOff, None)?;
             } else {
@@ -509,20 +778,23 @@ impl StartupChanges {
         Ok(())
     }
 
+    // One record's fields, written together before anything changes.
+    #[allow(clippy::too_many_arguments)]
     fn begin(
         &self,
         now_ms: i64,
         source: StartupSource,
         name: &str,
         switch_name: &str,
+        machine_key: Option<MachineKey>,
         previous: Option<&[u8]>,
         written: &[u8],
     ) -> Result<i64, String> {
         let conn = lock(&self.conn);
         conn.execute(
             "INSERT INTO startup_changes
-               (created_ms, source, name, switch_name, previous, written, status)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+               (created_ms, source, name, switch_name, previous, written, status, switch_key)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 now_ms,
                 to_text(&source),
@@ -530,7 +802,8 @@ impl StartupChanges {
                 switch_name,
                 previous,
                 written,
-                to_text(&ChangeStatus::Pending)
+                to_text(&ChangeStatus::Pending),
+                machine_key.map(MachineKey::as_str)
             ],
         )
         .map_err(db)?;
@@ -556,7 +829,7 @@ impl StartupChanges {
         lock(&self.conn)
             .query_row(
                 "SELECT id, created_ms, source, name, switch_name, previous, written, status, reason,
-                        before_json
+                        before_json, switch_key
                  FROM startup_changes WHERE id = ?1",
                 [id],
                 |r| {
@@ -573,6 +846,10 @@ impl StartupChanges {
                         before: r
                             .get::<_, Option<String>>(9)?
                             .and_then(|j| serde_json::from_str(&j).ok()),
+                        machine_key: r
+                            .get::<_, Option<String>>(10)?
+                            .as_deref()
+                            .and_then(MachineKey::parse),
                     })
                 },
             )
@@ -604,14 +881,44 @@ struct Row {
     status: ChangeStatus,
     reason: Option<ChangeReason>,
     before: Option<StartupBefore>,
+    machine_key: Option<MachineKey>,
 }
 
-/// Restores a switch to an earlier state: its old bytes, or no entry.
-fn put_back(path: &str, name: &str, previous: Option<&[u8]>) -> Result<(), WIN32_ERROR> {
-    match previous {
-        Some(bytes) => write_value(path, name, bytes),
-        None => delete_value(path, name),
+/// What the administrator helper does for a machine-wide switch, after checking the request
+/// itself: the switch must belong to an existing startup entry for all users, and the value
+/// must look like a switch. Nothing else can be written through it.
+pub fn apply_machine_switch(
+    at: &Locations,
+    key: MachineKey,
+    name: &str,
+    data: Option<&[u8]>,
+) -> Result<(), String> {
+    if let Some(d) = data
+        && (d.is_empty() || d.len() > MAX_SWITCH_BYTES)
+    {
+        return Err("not a startup switch value".into());
     }
+    let root = at.machine_root;
+    let exists = match key {
+        MachineKey::Run => {
+            StartupChanges::run_entry(root, &at.machine_run, name)?.is_some_and(|(v, _)| v == name)
+        }
+        MachineKey::Run32 => StartupChanges::run_entry(root, &at.machine_run32, name)?
+            .is_some_and(|(v, _)| v == name),
+        MachineKey::StartupFolder => at
+            .machine_folder
+            .as_ref()
+            .is_some_and(|f| !name.contains(['\\', '/']) && f.join(name).is_file()),
+    };
+    if !exists {
+        return Err("no startup entry for all users has that name".into());
+    }
+    let path = at.machine_approved(key);
+    match data {
+        Some(d) => write_value_in(root, path, name, d),
+        None => delete_value_in(root, path, name),
+    }
+    .map_err(|e| format!("Windows error {}", e.0))
 }
 
 #[cfg(test)]

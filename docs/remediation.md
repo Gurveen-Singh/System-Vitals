@@ -9,6 +9,7 @@ change and getting approval for that action. There is no automatic mode and no a
 |---|---|---|---|
 | Move old temporary files to a holding folder | Files in your own temp folder that were created **and** modified more than 15 days ago | Restore, until you delete them for good | No |
 | Move browser and package caches to a holding folder | Cache folders of closed browsers (Chrome, Edge, Brave, Firefox) and of npm, pip and Yarn; no age limit | Restore, until you delete them for good | No |
+| Turn off a startup program for all users | One machine-wide `StartupApproved` value, written by the administrator helper after the Windows prompt | Turn back on (another prompt) or Task Manager | Yes |
 | Turn off a startup program | One registry value, the per-user on/off switch on Task Manager's Startup tab | Turn back on (Activity or Task Manager) | No |
 
 ## Safety matrix (old temporary files)
