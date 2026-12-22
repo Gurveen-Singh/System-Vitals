@@ -39,6 +39,8 @@
 - Startup page: each running startup program's memory, CPU time, average processor share and start time; rule
   `STARTUP-HEAVY-001` names heavy third-party ones and points to turning them off. Services running as SYSTEM
   cannot be measured without administrator rights and say so.
+- Assistant: copy-to-chat, own API key (Anthropic, OpenAI) and local model (Ollama); redacted summary previewed
+  before use; keys in Credential Manager. Not yet tried against the live APIs or a running Ollama.
 - Installers: NSIS and MSI from `npm run bundle`, per-machine into Program Files, helper included once (checked in
   the MSI file table and the NSIS script; not yet installed on a test machine). Not signed.
 - Administrator helper (docs/elevation-plan.md): one allowlisted action per Windows prompt, answers over a checked
@@ -86,7 +88,8 @@
 - Turning a startup item off has only been run against a throwaway registry key, never on a real item: both of
   this machine's own items (Discord, Docker Desktop) are already off. Its first real use is the owner's.
 - First real clean-up on the owner's machine has not been run (it needs their approval).
-- Phase 6: optional AI assistant. Phase 7: installer, updater, security review.
+- Phase 6 remainder: streamed replies; first real use against each provider. Phase 7: updater, code signing, security
+  review.
 - More component tests, end-to-end tests.
 - Dashboard chart redraws about 180 points every 10 s; refetching history less often would cut the remaining
   WebView cost (docs/benchmarks.md, 2026-12-11).

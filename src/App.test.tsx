@@ -13,6 +13,7 @@ afterEach(cleanup);
 const PAGES: [string, string][] = [
   ["History", "History"],
   ["Diagnostic Center", "Diagnostic Center"],
+  ["Assistant", "Assistant"],
   ["Process Explorer", "Process Explorer"],
   ["Startup", "Startup"],
   ["Storage", "Storage"],

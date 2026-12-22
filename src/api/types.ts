@@ -1,10 +1,12 @@
 // Types shared with the backend. They are generated from the Rust model by `cargo test` (ts-rs) into
 // ./generated, so they cannot drift from it: never edit those files, change the Rust type and re-run
 // `cd src-tauri && cargo test --lib export_bindings`, then `npx tsc --noEmit`.
+export type { AssistantKeys } from "./generated/AssistantKeys";
 export type { BatteryHealth } from "./generated/BatteryHealth";
 export type { BootDelay } from "./generated/BootDelay";
 export type { BootRecord } from "./generated/BootRecord";
 export type { BootTiming } from "./generated/BootTiming";
+export type { Brief } from "./generated/Brief";
 export type { CacheEntry } from "./generated/CacheEntry";
 export type { CachePreview } from "./generated/CachePreview";
 export type { Category } from "./generated/Category";
@@ -38,6 +40,7 @@ export type { Location } from "./generated/Location";
 export type { LocationStatus } from "./generated/LocationStatus";
 export type { Media } from "./generated/Media";
 export type { Mode } from "./generated/Mode";
+export type { ModelInfo } from "./generated/ModelInfo";
 export type { Operation } from "./generated/Operation";
 export type { OperationItem } from "./generated/OperationItem";
 export type { PowerMode } from "./generated/PowerMode";
@@ -48,8 +51,10 @@ export type { PreviewItem } from "./generated/PreviewItem";
 export type { ProcSample } from "./generated/ProcSample";
 export type { ProcessClass } from "./generated/ProcessClass";
 export type { ProcessInfo } from "./generated/ProcessInfo";
+export type { Provider } from "./generated/Provider";
 export type { Reading } from "./generated/Reading";
 export type { Reason } from "./generated/Reason";
+export type { Reply } from "./generated/Reply";
 export type { RunningInfo } from "./generated/RunningInfo";
 export type { Safety } from "./generated/Safety";
 export type { Sample } from "./generated/Sample";
@@ -72,6 +77,7 @@ export type { StorageReport } from "./generated/StorageReport";
 export type { StorageStatus } from "./generated/StorageStatus";
 export type { Thresholds } from "./generated/Thresholds";
 export type { TrendPoint } from "./generated/TrendPoint";
+export type { Turn } from "./generated/Turn";
 export type { VirtualDisk } from "./generated/VirtualDisk";
 export type { WindowsHealth } from "./generated/WindowsHealth";
 export type { WslDistro } from "./generated/WslDistro";

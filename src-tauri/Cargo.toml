@@ -22,6 +22,7 @@ sysinfo = "0.37"
 rusqlite = { version = "0.37", features = ["bundled"] }
 thiserror = "2"
 log = "0.4"
+ureq = "3.6.0"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
@@ -29,6 +30,7 @@ windows = { version = "0.62", features = [
   "Win32_Foundation",
   "Win32_NetworkManagement_IpHelper",
   "Win32_Networking_WinSock",
+  "Win32_Security_Credentials",
   "Win32_Security_Cryptography",
   "Win32_Security_Cryptography_Catalog",
   "Win32_Security_Cryptography_Sip",

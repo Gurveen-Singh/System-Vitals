@@ -49,8 +49,22 @@ accepted, and each action has its own prompt. No service or scheduled task exist
 - **Untrusted text.** Event-log messages, registry values, file names, process command lines and Docker responses
   are data from other programs. They are displayed as text (React escapes them), never executed, never used to
   build commands, and never written to the log.
-- **No network.** The app makes no internet connections and sends no telemetry. The only connection is to Docker's
-  local named pipe, read-only. (The WebView2 runtime is part of Windows and updates itself outside the app.)
+- **No network unless the owner uses the assistant's API or local option.** The app sends no telemetry. Its only
+  other connection is to Docker's local named pipe, read-only. The assistant (docs/assistant-plan.md) connects, from
+  the Rust backend only, to the one provider the owner chose (`api.anthropic.com`, `api.openai.com`, or Ollama on
+  `127.0.0.1`), only when the owner sends a question. The page itself still cannot reach the network. (The WebView2
+  runtime is part of Windows and updates itself outside the app.)
+
+## Assistant
+- It explains; it never acts. It has no tools and cannot call the app's commands; a fix it mentions must still be
+  reviewed and approved on the app's own screens.
+- It sees one prepared summary, shown in full first. Paths, the user's name and the computer's name are removed
+  (`assistant::redact`, tested); program names can be left out. A question is accepted only about the summary
+  the owner was shown (its ID), and only from the page's own text box.
+- "Copy to your chat" sends nothing: the owner pastes the summary into their own chat app.
+- API keys are stored in Windows Credential Manager for the signed-in user, never in settings, the log or the page;
+  "Forget key" deletes them. Provider error messages are shortened and never echo the request.
+- The log records provider, request size, duration and success only.
 
 ## Privacy
 - Samples, settings and the change record stay on this computer (ARCHITECTURE.md, "Data on disk").

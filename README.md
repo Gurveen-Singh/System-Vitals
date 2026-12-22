@@ -49,8 +49,11 @@ Checks: `cargo test --lib`, `cargo clippy --all-targets -- -D warnings` (in `src
   elevated).
 - Turn off one of your own startup programs (Guided mode): review, approve, and turn it back on from Activity or
   Task Manager. Nothing is uninstalled or deleted ([docs/remediation.md](docs/remediation.md)).
+- Assistant (optional): an AI model explains the findings. Copy the summary into your own Claude or ChatGPT chat,
+  or use your own Anthropic or OpenAI API key, or a local model through Ollama. You see exactly what is shared;
+  paths and names are removed. It cannot change anything ([docs/assistant-plan.md](docs/assistant-plan.md)).
 - Settings: clear saved history (confirmation names how many samples).
 - Settings: sampling interval, retention and diagnostic thresholds, validated and applied without a restart.
-- Local history (7 days by default) in SQLite ([docs/schema.md](docs/schema.md)). No network access, no telemetry.
+- Local history (7 days by default) in SQLite ([docs/schema.md](docs/schema.md)). No telemetry; no network access unless you use the assistant's API or local option.
 
 Diagnostics need a sustained window: the first ~1 minute after launch reports "collecting data".

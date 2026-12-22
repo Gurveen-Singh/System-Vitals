@@ -1,4 +1,5 @@
 pub mod admin;
+pub mod assistant;
 pub mod baseline;
 pub mod callwatch;
 pub mod classify;
@@ -87,6 +88,8 @@ struct AppState {
     ring: Mutex<VecDeque<Sample>>,
     store: Mutex<Option<store::Store>>,
     baseline: RwLock<Arc<Baseline>>,
+    /// The assistant summary last shown to the owner; questions may only be about it.
+    brief: Mutex<Option<assistant::Brief>>,
     /// Start-up timing, read through the administrator helper when the owner asks.
     boot_timing: Mutex<Option<admin::BootTiming>>,
     /// Battery capacity figures, read by the sampler at start and hourly.
@@ -658,6 +661,150 @@ fn clear_history(state: tauri::State<'_, Shared>, approved_samples: i64) -> Resu
     Ok(removed)
 }
 
+// --- Assistant (docs/assistant-plan.md). It explains; it never acts. -------------------------
+
+/// What the assistant would see: built now, shown to the owner in full, kept for questions.
+#[tauri::command(async)]
+fn assistant_brief(
+    state: tauri::State<'_, Shared>,
+    include_programs: bool,
+) -> Result<assistant::Brief, String> {
+    let report = analyze_now(state.clone())?;
+    let hw = hardware_summary(&state);
+    let text = assistant::brief_text(
+        &report,
+        &hw,
+        include_programs,
+        std::env::var("USERNAME").ok().as_deref(),
+        std::env::var("COMPUTERNAME").ok().as_deref(),
+    );
+    let brief = assistant::Brief {
+        id: format!("{:x}", now_ms()),
+        text,
+    };
+    *state.brief.lock().map_err(|e| e.to_string())? = Some(brief.clone());
+    Ok(brief)
+}
+
+fn hardware_summary(state: &AppState) -> assistant::Hardware {
+    use sysinfo::{CpuRefreshKind, MemoryRefreshKind, RefreshKind, System};
+    let sys = System::new_with_specifics(
+        RefreshKind::nothing()
+            .with_cpu(CpuRefreshKind::nothing())
+            .with_memory(MemoryRefreshKind::nothing().with_ram()),
+    );
+    let drives = drives::list()
+        .iter()
+        .filter(|d| !d.removable)
+        .map(|d| {
+            let media = match d.media {
+                drives::Media::Ssd => "SSD",
+                drives::Media::Hdd => "hard disk",
+                drives::Media::Unknown => "unknown type",
+            };
+            let bus = d
+                .bus
+                .as_deref()
+                .map(|b| format!(" ({b})"))
+                .unwrap_or_default();
+            format!(
+                "{} {media}{bus}, {:.0} of {:.0} GB free",
+                d.mount.trim_end_matches('\\'),
+                d.free_bytes as f64 / 1e9,
+                d.total_bytes as f64 / 1e9
+            )
+        })
+        .collect();
+    let power = state
+        .ring
+        .lock()
+        .ok()
+        .and_then(|r| r.back().and_then(|s| s.power))
+        .map(|p| {
+            let mut v = vec![match p.on_battery {
+                Some(true) => "on battery".to_string(),
+                Some(false) => "plugged in".to_string(),
+                None => "power source unknown".to_string(),
+            }];
+            v.push(format!("plan {:?}", p.plan));
+            v.push(format!("power mode {:?}", p.mode));
+            if p.battery_saver {
+                v.push("battery saver on".into());
+            }
+            v.join(", ")
+        });
+    assistant::Hardware {
+        cpu: sys
+            .cpus()
+            .first()
+            .map(|c| c.brand().trim().to_string())
+            .filter(|b| !b.is_empty()),
+        memory_bytes: sys.total_memory(),
+        windows: System::long_os_version(),
+        drives,
+        power,
+    }
+}
+
+/// Asks the chosen model about the summary the owner was shown (`brief_id`).
+#[tauri::command(async)]
+fn assistant_ask(
+    state: tauri::State<'_, Shared>,
+    provider: assistant::Provider,
+    model: String,
+    brief_id: String,
+    history: Vec<assistant::Turn>,
+    question: String,
+) -> Result<assistant::Reply, String> {
+    let brief = state
+        .brief
+        .lock()
+        .map_err(|e| e.to_string())?
+        .clone()
+        .filter(|b| b.id == brief_id)
+        .ok_or("The summary changed. Review it again before asking.")?;
+    let question = question.trim();
+    if question.is_empty() || question.len() > 4000 || history.len() > 40 {
+        return Err("Ask a question of up to 4,000 characters.".into());
+    }
+    if model.is_empty() || model.len() > 200 {
+        return Err("Choose a model first.".into());
+    }
+    assistant::ask(provider, &model, &brief.text, &history, question)
+}
+
+#[tauri::command(async)]
+fn assistant_models(provider: assistant::Provider) -> Result<Vec<assistant::ModelInfo>, String> {
+    assistant::models(provider)
+}
+
+#[derive(serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+struct AssistantKeys {
+    anthropic: bool,
+    open_ai: bool,
+}
+
+/// Whether a key is saved for each provider; the keys themselves never reach the page.
+#[tauri::command(async)]
+fn assistant_keys() -> AssistantKeys {
+    AssistantKeys {
+        anthropic: assistant::has_key(assistant::Provider::Anthropic),
+        open_ai: assistant::has_key(assistant::Provider::OpenAi),
+    }
+}
+
+#[tauri::command(async)]
+fn assistant_save_key(provider: assistant::Provider, key: String) -> Result<(), String> {
+    assistant::save_key(provider, &key)
+}
+
+#[tauri::command(async)]
+fn assistant_forget_key(provider: assistant::Provider) -> Result<(), String> {
+    assistant::forget_key(provider)
+}
+
 /// Whether the administrator helper is installed, and how far it can be trusted.
 #[tauri::command(async)]
 fn admin_status() -> admin::HelperStatus {
@@ -857,6 +1004,7 @@ pub fn run() {
                 baseline: RwLock::default(),
                 battery: RwLock::default(),
                 boot_timing: Mutex::default(),
+                brief: Mutex::default(),
                 settings: RwLock::new(settings),
                 settings_path,
                 settings_warning: Mutex::new(warning),
@@ -881,6 +1029,12 @@ pub fn run() {
             analyze_now,
             battery_health,
             admin_status,
+            assistant_brief,
+            assistant_ask,
+            assistant_models,
+            assistant_keys,
+            assistant_save_key,
+            assistant_forget_key,
             read_boot_timing,
             boot_timing,
             trend,

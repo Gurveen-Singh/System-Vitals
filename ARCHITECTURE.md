@@ -44,7 +44,10 @@ React page in WebView2 that only displays and asks. All logic that decides anyth
    minimized, so the backend reads the real window state (`sync_window_state`) on every window event, sampler tick
    and page request, and tells the page; polling pauses while minimized. `callwatch.rs` logs any page call made
    while minimized.
-5. **Changes.** Only `remediation/` changes the system: preview, approval, execute, record, undo
+5. **Assistant (optional).** `assistant.rs` builds a redacted summary of the current report, shown to the owner
+   first; questions about it go from the backend to the chosen provider (or are copied by the owner into their own
+   chat app). It has no tools.
+6. **Changes.** Only `remediation/` changes the system: preview, approval, execute, record, undo
    (docs/remediation.md). The mode (Analyze Only or Guided) is checked in the backend on every change.
 
 ## Data on disk

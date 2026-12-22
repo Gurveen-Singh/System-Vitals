@@ -49,6 +49,10 @@ Default mode is **Analyze Only**. The only code that changes the system is `reme
   action per Windows prompt (start-up timing; machine-wide startup switches via `apply_machine_switch`), answer
   over a named pipe checked against the helper's process ID. The app never runs elevated. Tests use a fake
   `MachineWriter` that runs the helper's own checks against throwaway HKCU keys.
+- `assistant.rs` — optional AI assistant (docs/assistant-plan.md): the brief (summary) and its redaction, request and
+  reply shapes for Anthropic (raw HTTP, `anthropic-version` header, server-side fallback on the models that accept
+  it), OpenAI and Ollama, keys in Windows Credential Manager. It has no tools and never acts. The only outbound
+  HTTPS in the app; only when the owner sends a question.
 - `callwatch.rs` — logs (command name and count only) page calls made while minimized.
 - `tauri.conf.json` runs WebView2 with `--disable-gpu` (saves about 27 MB; docs/benchmarks.md). The option replaces
   Tauri's default browser arguments, so the config repeats `--disable-features=...`; keep both.
@@ -89,4 +93,6 @@ Default mode is **Analyze Only**. The only code that changes the system is `reme
 - CPU temperature is always `Unsupported` (no reliable unprivileged source yet).
 - "Pages Input/sec" is used as the hard-fault proxy; it also counts file-backed reads, so it can overstate paging.
 - Boot duration needs administrator rights: it is read through the helper only when the owner asks (one prompt).
-- Docker data needs Docker Desktop running. The AI assistant is not implemented yet.
+- Docker data needs Docker Desktop running.
+- The assistant's API paths (Anthropic, OpenAI) are tested only with recorded request and response shapes, not
+  against the live services; replies are not streamed.

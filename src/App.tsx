@@ -13,11 +13,13 @@ const Developer = lazy(() => import("./pages/Developer"));
 const Settings = lazy(() => import("./pages/Settings"));
 const Activity = lazy(() => import("./pages/Activity"));
 const History = lazy(() => import("./pages/History"));
+const Assistant = lazy(() => import("./pages/Assistant"));
 
 const NAV: { id: Page; label: string }[] = [
   { id: "dashboard", label: "Dashboard" },
   { id: "history", label: "History" },
   { id: "diagnostics", label: "Diagnostic Center" },
+  { id: "assistant", label: "Assistant" },
   { id: "processes", label: "Process Explorer" },
   { id: "startup", label: "Startup" },
   { id: "storage", label: "Storage" },
@@ -55,6 +57,7 @@ export default function App() {
           {page === "dashboard" && <Dashboard />}
           {page === "history" && <History />}
           {page === "diagnostics" && <Diagnostics />}
+          {page === "assistant" && <Assistant />}
           {page === "processes" && <Processes />}
           {page === "startup" && <Startup />}
           {page === "storage" && <Storage />}

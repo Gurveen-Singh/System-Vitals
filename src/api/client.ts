@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { BootTiming, HelperStatus, CachePreview, TrendPoint, BatteryHealth, CleanupItem, CleanupOperation, CleanupPreview, DevReport, HealthReport, HistoryPoint, ProcessInfo, Sample, Settings, SettingsView, StartupChange, StartupPreview, StartupReport, StartupSource, StorageStatus, WindowsHealth } from "./types";
+import type { AssistantKeys, Brief, ModelInfo, Provider, Reply, Turn, BootTiming, HelperStatus, CachePreview, TrendPoint, BatteryHealth, CleanupItem, CleanupOperation, CleanupPreview, DevReport, HealthReport, HistoryPoint, ProcessInfo, Sample, Settings, SettingsView, StartupChange, StartupPreview, StartupReport, StartupSource, StorageStatus, WindowsHealth } from "./types";
 
 export const api = {
   currentSample: () => invoke<Sample>("current_sample"),
@@ -8,6 +8,13 @@ export const api = {
   trend: (hours: number) => invoke<TrendPoint[]>("trend", { hours }),
   savedSampleCount: () => invoke<number>("saved_sample_count"),
   clearHistory: (approvedSamples: number) => invoke<number>("clear_history", { approvedSamples }),
+  assistantBrief: (includePrograms: boolean) => invoke<Brief>("assistant_brief", { includePrograms }),
+  assistantAsk: (provider: Provider, model: string, briefId: string, history: Turn[], question: string) =>
+    invoke<Reply>("assistant_ask", { provider, model, briefId, history, question }),
+  assistantModels: (provider: Provider) => invoke<ModelInfo[]>("assistant_models", { provider }),
+  assistantKeys: () => invoke<AssistantKeys>("assistant_keys"),
+  assistantSaveKey: (provider: Provider, key: string) => invoke<void>("assistant_save_key", { provider, key }),
+  assistantForgetKey: (provider: Provider) => invoke<void>("assistant_forget_key", { provider }),
   adminStatus: () => invoke<HelperStatus>("admin_status"),
   readBootTiming: () => invoke<BootTiming>("read_boot_timing"),
   bootTiming: () => invoke<BootTiming | null>("boot_timing"),
