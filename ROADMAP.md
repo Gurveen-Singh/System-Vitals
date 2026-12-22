@@ -79,12 +79,11 @@
 - Adaptive sampling (slower when the window is hidden).
 - Phase 4: driver inventory and versions, SFC/DISM health.
 - Verify the Docker path against a running Docker Desktop (tested only against a fake engine).
-  Boot duration needs administrator rights.
 - Verify the blue screen, service, driver, disk and hardware event paths on a machine that has such events.
 - Startup impact in the first minutes after sign-in (Task Manager's figure) needs a log that requires
   administrator rights; the Startup page shows each program's cost since it started instead.
 - Phase 5 remainder: more fixes (scheduled tasks and services; C:\Windows\Temp and the Windows Update cache through
-  the helper, each with its own plan), before/after performance comparison.
+  the helper, each with its own plan); before/after comparison exists for startup changes only.
 - Turning a startup item off has only been run against a throwaway registry key, never on a real item: both of
   this machine's own items (Discord, Docker Desktop) are already off. Its first real use is the owner's.
 - First real clean-up on the owner's machine has not been run (it needs their approval).
